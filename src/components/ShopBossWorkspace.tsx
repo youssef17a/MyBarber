@@ -69,6 +69,7 @@ export interface ShopSeatRow {
   code: string;
   name: string;
   status: string;
+  allowed_professional_ids_json?: string;
 }
 
 export interface ShopOverviewData {
@@ -91,6 +92,7 @@ interface ShopBossWorkspaceProps {
   notifyOk: (msg: string) => void;
   setErrorMsg: (msg: string) => void;
   updateBookingStatus: (bookingId: string, status: string) => Promise<void>;
+  onNavigateSection?: (sec: string) => void;
 }
 
 const WEEKDAYS_UI = [
@@ -163,6 +165,7 @@ export function ShopBossWorkspace({
   notifyOk,
   setErrorMsg,
   updateBookingStatus,
+  onNavigateSection,
 }: ShopBossWorkspaceProps) {
   const todayYmd = toLocalYmd(new Date());
 
@@ -234,8 +237,10 @@ export function ShopBossWorkspace({
   const [ebHours, setEbHours] = useState<Record<string, string>>({});
 
   const [seatBranchId, setSeatBranchId] = useState('');
+  const [seatProId, setSeatProId] = useState('');
   const [seatCode, setSeatCode] = useState('');
   const [seatName, setSeatName] = useState('');
+  const [confirmDeleteSeatId, setConfirmDeleteSeatId] = useState<string | null>(null);
 
   // ---------------- CATALOG: SERVICES & PROMOTIONS STATE ----------------
   const [svcName, setSvcName] = useState('');
@@ -262,6 +267,9 @@ export function ShopBossWorkspace({
 
     if (!newEmpBranchId && shopData.branches[0]) setNewEmpBranchId(shopData.branches[0].id);
     if (!seatBranchId && shopData.branches[0]) setSeatBranchId(shopData.branches[0].id);
+    if ((!seatProId || !shopData.employees.some((e) => e.professional_id === seatProId)) && shopData.employees[0]) {
+      setSeatProId(shopData.employees[0].professional_id);
+    }
     if (!directBranchId && shopData.branches[0]) setDirectBranchId(shopData.branches[0].id);
     if (!directProId && shopData.employees[0]) setDirectProId(shopData.employees[0].professional_id);
     if (!directServiceId && shopData.services[0]) setDirectServiceId(shopData.services[0].id);
@@ -538,9 +546,13 @@ export function ShopBossWorkspace({
 
   const removeEmployee = async (empId: string) => {
     try {
-      await apiFetch(`/shop/employees/${empId}`, { method: 'DELETE' });
+      const res = await apiFetch<{ deletedSeatsCount?: number }>(`/shop/employees/${empId}`, { method: 'DELETE' });
       setConfirmRemoveEmpId(null);
-      notifyOk('Peluquero dado de baja del equipo.');
+      notifyOk(
+        res.deletedSeatsCount
+          ? `Peluquero dado de baja y ${res.deletedSeatsCount} silla(s) vinculada(s) eliminada(s).`
+          : 'Peluquero dado de baja del equipo.'
+      );
       await onReload();
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -621,16 +633,50 @@ export function ShopBossWorkspace({
 
   const createSeat = async (e: FormEvent) => {
     e.preventDefault();
-    const targetBranch = seatBranchId || shopData.branches[0]?.id;
+    if (!seatProId) {
+      setErrorMsg('Toda silla debe estar asignada a un peluquero. Agrega primero una persona al equipo.');
+      return;
+    }
+    const assignedEmp = shopData.employees.find((emp) => emp.professional_id === seatProId);
+    const targetBranch = seatBranchId || assignedEmp?.branch_id || shopData.branches[0]?.id;
     if (!targetBranch) return;
     try {
       await apiFetch('/shop/seats', {
         method: 'POST',
-        body: JSON.stringify({ branchId: targetBranch, code: seatCode, name: seatName }),
+        body: JSON.stringify({
+          branchId: targetBranch,
+          code: seatCode,
+          name: seatName,
+          professionalId: seatProId,
+        }),
       });
       setSeatCode('');
       setSeatName('');
-      notifyOk('Sillón añadido a la sucursal.');
+      notifyOk('Silla añadida y vinculada al peluquero.');
+      await onReload();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const reassignSeatPro = async (seatId: string, professionalId: string) => {
+    try {
+      await apiFetch(`/shop/seats/${seatId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ professionalId }),
+      });
+      notifyOk('Peluquero asignado a la silla actualizado.');
+      await onReload();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const deleteSeat = async (seatId: string) => {
+    try {
+      await apiFetch(`/shop/seats/${seatId}`, { method: 'DELETE' });
+      setConfirmDeleteSeatId(null);
+      notifyOk('Silla eliminada correctamente.');
       await onReload();
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -1965,65 +2011,180 @@ export function ShopBossWorkspace({
 
           <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
             <form onSubmit={createSeat} className="space-y-3">
-              <h2 className="font-display font-semibold text-[#121316]">Añadir Sillón / Puesto</h2>
-              <select
-                value={seatBranchId}
-                onChange={(e) => setSeatBranchId(e.target.value)}
-                className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg bg-white"
-              >
-                {shopData.branches.map((br) => (
-                  <option key={br.id} value={br.id}>
-                    {br.name} ({br.city})
-                  </option>
-                ))}
-              </select>
-              <div className="grid grid-cols-2 gap-2.5">
-                <input
-                  type="text"
-                  required
-                  value={seatCode}
-                  onChange={(e) => setSeatCode(e.target.value)}
-                  placeholder="Código (ej. SILLON-03)"
-                  className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg font-mono-num"
-                />
-                <input
-                  type="text"
-                  required
-                  value={seatName}
-                  onChange={(e) => setSeatName(e.target.value)}
-                  placeholder="Nombre descriptivo"
-                  className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
-                />
+              <div>
+                <h2 className="font-display font-semibold text-[#121316]">Añadir Silla / Puesto de Trabajo</h2>
+                <p className="text-[11px] text-[#525866] mt-0.5">
+                  Cada silla debe ir asignada a un peluquero del equipo. Sin persona no hay silla.
+                </p>
               </div>
-              <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">
-                Añadir sillón
-              </button>
-            </form>
 
-            <div className="pt-3 border-t border-[#F0EFEA] space-y-1.5">
-              <h3 className="text-xs font-semibold text-[#121316]">Sillones registrados ({shopData.seats.length})</h3>
-              {shopData.seats.map((st) => {
-                const br = shopData.branches.find((b) => b.id === st.branch_id);
-                return (
-                  <div key={st.id} className="flex items-center justify-between text-xs py-1.5 border-b border-[#F0EFEA]">
-                    <div>
-                      <span className="font-mono-num font-semibold text-[#121316]">{st.code}</span> · {st.name}
-                      {br ? <span className="text-[#525866]"> ({br.name})</span> : null}
-                    </div>
+              {shopData.employees.length === 0 ? (
+                <div className="p-3.5 bg-[#FEF3C7]/40 border border-[#F59E0B]/40 rounded-lg space-y-2">
+                  <p className="text-xs text-[#92400E] font-medium">
+                    No tienes ningún peluquero en el equipo. Agrega primero a la persona antes de crear una silla.
+                  </p>
+                  {onNavigateSection && (
                     <button
                       type="button"
-                      onClick={() => toggleSeatStatus(st)}
-                      className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer border ${
-                        st.status === 'active'
-                          ? 'border-[#15803D] text-[#15803D]'
-                          : 'border-[#B45309] text-[#B45309]'
-                      }`}
+                      onClick={() => onNavigateSection('shop_team')}
+                      className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
                     >
-                      {st.status === 'active' ? 'Activo' : 'En mantenimiento'}
+                      Ir a Equipo y Peluqueros
                     </button>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#525866] mb-1">Peluquero asignado *</label>
+                    <select
+                      required
+                      value={seatProId}
+                      onChange={(e) => {
+                        const nextProId = e.target.value;
+                        setSeatProId(nextProId);
+                        const matched = shopData.employees.find((emp) => emp.professional_id === nextProId);
+                        if (matched) setSeatBranchId(matched.branch_id);
+                      }}
+                      className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg bg-white"
+                    >
+                      <option value="">Selecciona un peluquero...</option>
+                      {shopData.employees.map((emp) => (
+                        <option key={emp.id} value={emp.professional_id}>
+                          {emp.display_name} ({emp.role_title})
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                );
-              })}
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#525866] mb-1">Sucursal</label>
+                    <select
+                      value={seatBranchId}
+                      onChange={(e) => setSeatBranchId(e.target.value)}
+                      className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg bg-white"
+                    >
+                      {shopData.branches.map((br) => (
+                        <option key={br.id} value={br.id}>
+                          {br.name} ({br.city})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      required
+                      value={seatCode}
+                      onChange={(e) => setSeatCode(e.target.value)}
+                      placeholder="Código (ej. SILLON-03)"
+                      className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg font-mono-num"
+                    />
+                    <input
+                      type="text"
+                      required
+                      value={seatName}
+                      onChange={(e) => setSeatName(e.target.value)}
+                      placeholder="Nombre descriptivo"
+                      className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
+                    />
+                  </div>
+                  <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">
+                    Añadir silla
+                  </button>
+                </>
+              )}
+            </form>
+
+            <div className="pt-3 border-t border-[#F0EFEA] space-y-2">
+              <h3 className="text-xs font-semibold text-[#121316]">Sillas registradas ({shopData.seats.length})</h3>
+              {shopData.seats.length === 0 ? (
+                <p className="text-xs text-[#525866]">No hay sillas registradas todavía.</p>
+              ) : (
+                shopData.seats.map((st) => {
+                  const br = shopData.branches.find((b) => b.id === st.branch_id);
+                  let assignedIds: string[] = [];
+                  try {
+                    assignedIds = JSON.parse(st.allowed_professional_ids_json || '[]') as string[];
+                  } catch {
+                    assignedIds = [];
+                  }
+                  const primaryProId = assignedIds[0] || '';
+                  const assignedEmp = shopData.employees.find((e) => e.professional_id === primaryProId);
+
+                  return (
+                    <div key={st.id} className="p-3 border border-[#E6E5E1] rounded-lg space-y-2 text-xs bg-[#FDFCFB]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono-num font-semibold text-[#121316]">{st.code}</span> · {st.name}
+                          {br ? <span className="text-[#525866]"> ({br.name})</span> : null}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => toggleSeatStatus(st)}
+                            className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer border ${
+                              st.status === 'active'
+                                ? 'border-[#15803D] text-[#15803D]'
+                                : 'border-[#B45309] text-[#B45309]'
+                            }`}
+                          >
+                            {st.status === 'active' ? 'Activa' : 'Mantenimiento'}
+                          </button>
+                          {confirmDeleteSeatId === st.id ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => deleteSeat(st.id)}
+                                className="px-2.5 py-1 bg-[#DC2626] text-white rounded text-[11px] font-medium cursor-pointer"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteSeatId(null)}
+                                className="px-2 py-1 border border-[#D8D7D2] rounded text-[11px] cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteSeatId(st.id)}
+                              className="p-1.5 border border-[#D8D7D2] text-[#DC2626] rounded cursor-pointer hover:bg-[#FEE2E2]/40"
+                              title="Borrar silla"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-[#F0EFEA]">
+                        <span className="text-[11px] text-[#525866]">Peluquero asignado:</span>
+                        {shopData.employees.length > 0 ? (
+                          <select
+                            value={primaryProId}
+                            onChange={(e) => e.target.value && reassignSeatPro(st.id, e.target.value)}
+                            className="px-2 py-1 text-[11px] border border-[#D8D7D2] rounded bg-white font-medium text-[#121316]"
+                          >
+                            {!assignedEmp && <option value="">Sin persona asignada (selecciona o borra)</option>}
+                            {shopData.employees.map((emp) => (
+                              <option key={emp.id} value={emp.professional_id}>
+                                {emp.display_name}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="text-[11px] text-[#DC2626] font-medium">
+                            Sin peluquero en equipo — borra la silla o agrega personal
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>

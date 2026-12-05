@@ -690,6 +690,7 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
               notifyOk={notifyOk}
               setErrorMsg={setErrorMsg}
               updateBookingStatus={updateBookingStatus}
+              onNavigateSection={setSection}
             />
           )}
 

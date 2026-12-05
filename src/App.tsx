@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { AuthUser } from './types';
+import { useEffect, useState } from 'react';
+import { AuthUser, ChatLaunchTarget } from './types';
 import { AppRoute, Navbar } from './components/Navbar';
 import { AuthModal } from './components/AuthModal';
 import { BookingModal, BookingTarget } from './components/BookingModal';
@@ -10,12 +10,37 @@ import { PortfolioView } from './components/PortfolioView';
 import { PlansView } from './components/PlansView';
 import { ApiDocsView } from './components/ApiDocsView';
 import { WorkspaceDashboard } from './components/WorkspaceDashboard';
+import { apiFetch } from './lib/api';
 
 export default function App() {
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [bookingTarget, setBookingTarget] = useState<BookingTarget | null>(null);
+  const [pendingChatTarget, setPendingChatTarget] = useState<ChatLaunchTarget | null>(null);
+  const [requestedSection, setRequestedSection] = useState<string | null>(null);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+
+  useEffect(() => {
+    if (!user) {
+      setUnreadChatCount(0);
+      return;
+    }
+    apiFetch<{ unreadCount: number }>('/chat/unread')
+      .then((res) => setUnreadChatCount(res.unreadCount || 0))
+      .catch(() => {});
+  }, [user, route.view]);
+
+  const handleStartChat = (target: ChatLaunchTarget) => {
+    setPendingChatTarget(target);
+    if (!user) {
+      setAuthOpen(true);
+      return;
+    }
+    setRequestedSection('messages');
+    setRoute({ view: 'dashboard' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8F8F7] text-[#121316]">
@@ -27,6 +52,12 @@ export default function App() {
         }}
         user={user}
         onOpenAuth={() => setAuthOpen(true)}
+        unreadChatCount={unreadChatCount}
+        onOpenMessages={() => {
+          setRequestedSection('messages');
+          setRoute({ view: 'dashboard' });
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
       />
 
       <main className="flex-1">
@@ -45,6 +76,7 @@ export default function App() {
             slug={route.slug}
             onNavigate={setRoute}
             onBook={setBookingTarget}
+            onStartChat={handleStartChat}
           />
         )}
 
@@ -53,6 +85,7 @@ export default function App() {
             slug={route.slug}
             onNavigate={setRoute}
             onBook={setBookingTarget}
+            onStartChat={handleStartChat}
           />
         )}
 
@@ -77,6 +110,13 @@ export default function App() {
             user={user}
             onUserUpdate={setUser}
             onExitToPublic={() => setRoute({ view: 'home' })}
+            requestedSection={requestedSection}
+            onRequestedSectionHandled={() => setRequestedSection(null)}
+            chatLaunchTarget={pendingChatTarget}
+            onChatLaunchHandled={() => setPendingChatTarget(null)}
+            onStartChat={handleStartChat}
+            unreadChatCount={unreadChatCount}
+            onUnreadChatChange={setUnreadChatCount}
           />
         )}
       </main>
@@ -101,7 +141,10 @@ export default function App() {
         onClose={() => setAuthOpen(false)}
         onSuccess={(u) => {
           setUser(u);
-          if (!bookingTarget) {
+          if (pendingChatTarget) {
+            setRequestedSection('messages');
+            setRoute({ view: 'dashboard' });
+          } else if (!bookingTarget) {
             setRoute({ view: 'dashboard' });
           }
         }}

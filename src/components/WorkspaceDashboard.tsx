@@ -7,24 +7,45 @@ import {
   LogOut,
   Mail,
   MapPin,
+  MessageSquare,
   Scissors,
   ShieldAlert,
   Star,
   Store,
   Users,
 } from 'lucide-react';
-import { AuthUser, BookingRow, PortfolioItem, PromotionItem, ServiceItem } from '../types';
+import { AuthUser, BookingRow, ChatLaunchTarget, PortfolioItem, PromotionItem, ServiceItem } from '../types';
 import { apiFetch, formatEur, safeImageUrl, SERVER_DOMAIN, setAuthToken } from '../lib/api';
 import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
+import { ChatWorkspace } from './ChatWorkspace';
 
 interface WorkspaceDashboardProps {
   user: AuthUser;
   onUserUpdate: (u: AuthUser | null) => void;
   onExitToPublic: () => void;
+  requestedSection?: string | null;
+  onRequestedSectionHandled?: () => void;
+  chatLaunchTarget?: ChatLaunchTarget | null;
+  onChatLaunchHandled?: () => void;
+  onStartChat?: (target: ChatLaunchTarget) => void;
+  unreadChatCount?: number;
+  onUnreadChatChange?: (count: number) => void;
 }
 
-export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: WorkspaceDashboardProps) {
+export function WorkspaceDashboard({
+  user,
+  onUserUpdate,
+  onExitToPublic,
+  requestedSection,
+  onRequestedSectionHandled,
+  chatLaunchTarget,
+  onChatLaunchHandled,
+  onStartChat,
+  unreadChatCount = 0,
+  onUnreadChatChange,
+}: WorkspaceDashboardProps) {
   const [section, setSection] = useState<string>(() => {
+    if (requestedSection) return requestedSection;
     if (user.role === 'superadmin') return 'super_finance';
     if (user.role === 'barbershop_admin') return 'shop_overview';
     if (user.role === 'barber' || user.role === 'independent_pro') return 'pro_agenda';
@@ -165,6 +186,13 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
     loadWorkspaceData();
   }, [user.id, user.role]);
 
+  useEffect(() => {
+    if (requestedSection) {
+      setSection(requestedSection);
+      onRequestedSectionHandled?.();
+    }
+  }, [requestedSection, onRequestedSectionHandled]);
+
   const notifyOk = (msg: string) => {
     setStatusMsg(msg);
     setErrorMsg('');
@@ -304,6 +332,7 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
           { id: 'super_moderation', label: 'Moderación y Comisiones', icon: ShieldAlert },
           { id: 'super_smtp', label: 'Servidor, Variables y SMTP', icon: Mail },
           { id: 'super_audit', label: 'Usuarios y Auditoría', icon: Users },
+          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
         ]
       : user.role === 'barbershop_admin'
       ? [
@@ -312,15 +341,18 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
           { id: 'shop_infra', label: 'Mi Barbería y Sedes', icon: Store },
           { id: 'shop_catalog', label: 'Servicios y Cupones', icon: Scissors },
           { id: 'shop_billing', label: 'Suscripción y Pagos', icon: CreditCard },
+          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
         ]
       : user.role === 'barber' || user.role === 'independent_pro'
       ? [
           { id: 'pro_agenda', label: 'Agenda y Ganancias', icon: Calendar },
           { id: 'pro_portfolio', label: 'Mi Portfolio', icon: ImageIcon },
           { id: 'pro_services', label: 'Servicios y Domicilio', icon: MapPin },
+          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
         ]
       : [
           { id: 'client_bookings', label: 'Mis Reservas', icon: Calendar },
+          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
           { id: 'client_loyalty', label: 'Fidelización y RGPD', icon: Star },
         ];
 
@@ -347,12 +379,23 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                   key={item.id}
                   type="button"
                   onClick={() => setSection(item.id)}
-                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
                     active ? 'bg-[#121316] text-white' : 'text-[#525866] hover:bg-[#F3F2EF] hover:text-[#121316]'
                   }`}
                 >
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span className="truncate">{item.label}</span>
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.id === 'messages' && unreadChatCount > 0 && (
+                    <span
+                      className={`font-mono-num text-[11px] font-semibold ${
+                        active ? 'text-[#E7C893]' : 'text-[#9A6B2F]'
+                      }`}
+                    >
+                      {unreadChatCount}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -420,7 +463,23 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                           Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Importe: <span className="font-mono-num">{formatEur(b.total_cents)}</span>
                         </p>
                       </div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onStartChat && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onStartChat({
+                                bookingId: b.id,
+                                contextType: 'booking',
+                                contextLabel: `${b.booking_code} · ${b.professional_name}`,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-lg hover:border-[#121316] cursor-pointer"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            Mensaje
+                          </button>
+                        )}
                         {b.status === 'confirmed' && (
                           <button
                             type="button"
@@ -574,6 +633,22 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                           <p className="text-[#525866]">Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Neto: <span className="font-mono-num">{formatEur(b.seller_net_cents)}</span></p>
                         </div>
                         <div className="flex flex-wrap gap-2">
+                          {onStartChat && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onStartChat({
+                                  bookingId: b.id,
+                                  contextType: 'booking',
+                                  contextLabel: `${b.booking_code} · ${b.client_name}`,
+                                })
+                              }
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-lg hover:border-[#121316] cursor-pointer"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              Mensaje
+                            </button>
+                          )}
                           {b.status === 'confirmed' && (
                             <button type="button" onClick={() => updateBookingStatus(b.id, 'completed')} className="px-3 py-1.5 bg-[#15803D] text-white text-xs font-medium rounded-lg cursor-pointer">
                               Completar
@@ -680,6 +755,16 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
             </div>
           )}
 
+          {/* MESSAGES / CHAT WORKSPACE */}
+          {section === 'messages' && (
+            <ChatWorkspace
+              user={user}
+              launchTarget={chatLaunchTarget}
+              onLaunchHandled={onChatLaunchHandled}
+              onUnreadChange={onUnreadChatChange}
+            />
+          )}
+
           {/* BARBERSHOP ADMIN SECTIONS */}
           {section.startsWith('shop_') && shopData && (
             <ShopBossWorkspace
@@ -691,6 +776,7 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
               setErrorMsg={setErrorMsg}
               updateBookingStatus={updateBookingStatus}
               onNavigateSection={setSection}
+              onStartChat={onStartChat}
             />
           )}
 

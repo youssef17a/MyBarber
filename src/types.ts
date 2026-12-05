@@ -168,3 +168,55 @@ export interface ReviewItem {
   comment: string;
   created_at: string;
 }
+
+export interface ChatThread {
+  id: string;
+  otherUserId: string;
+  otherFullName: string;
+  otherAvatarUrl: string | null;
+  otherRole: UserRole | string;
+  contextType: string;
+  barbershopId: string | null;
+  professionalId: string | null;
+  bookingId: string | null;
+  contextLabel: string;
+  lastMessagePreview: string;
+  lastMessageAt: string;
+  unreadCount: number;
+  isOnline: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  thread_id: string;
+  sender_user_id: string;
+  client_msg_id?: string | null;
+  body: string;
+  is_read: number;
+  read_at?: string | null;
+  created_at: string;
+  sender_name: string;
+  sender_avatar?: string | null;
+  sender_role: string;
+}
+
+export interface ChatContact {
+  userId: string;
+  fullName: string;
+  avatarUrl: string | null;
+  role: string;
+  subtitle: string;
+  contextType: string;
+  barbershopId: string | null;
+  professionalId: string | null;
+  isOnline: boolean;
+}
+
+export interface ChatLaunchTarget {
+  targetUserId?: string;
+  barbershopId?: string;
+  professionalId?: string;
+  bookingId?: string;
+  contextType?: string;
+  contextLabel?: string;
+}

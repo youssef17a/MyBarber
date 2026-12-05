@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Star, MapPin, ShieldCheck, Globe } from 'lucide-react';
+import { ArrowLeft, Star, MapPin, ShieldCheck, Globe, MessageSquare } from 'lucide-react';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
-import { PortfolioItem, ReviewItem, ServiceItem } from '../types';
+import { ChatLaunchTarget, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 
@@ -9,6 +9,7 @@ interface ProDetailViewProps {
   slug: string;
   onNavigate: (r: AppRoute) => void;
   onBook: (target: BookingTarget) => void;
+  onStartChat?: (target: ChatLaunchTarget) => void;
 }
 
 interface ProDetailPayload {
@@ -48,7 +49,7 @@ interface ProDetailPayload {
   reviews: ReviewItem[];
 }
 
-export function ProDetailView({ slug, onNavigate, onBook }: ProDetailViewProps) {
+export function ProDetailView({ slug, onNavigate, onBook, onStartChat }: ProDetailViewProps) {
   const [data, setData] = useState<ProDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -130,13 +131,24 @@ export function ProDetailView({ slug, onNavigate, onBook }: ProDetailViewProps) 
             <span className="text-lg font-bold text-[#121316]">{pro.rating_avg.toFixed(1)}</span>
             <span className="text-xs text-[#525866]">({pro.rating_count} reseñas · {pro.completed_services_count} cortes)</span>
           </div>
-          <button
-            type="button"
-            onClick={() => handleBookPro()}
-            className="w-full md:w-auto px-6 py-2.5 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
-          >
-            Reservar con {pro.display_name.split(' ')[0]}
-          </button>
+          <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
+            {onStartChat && (
+              <button
+                type="button"
+                onClick={() => onStartChat({ professionalId: pro.id, contextType: 'pro', contextLabel: pro.display_name })}
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 border border-[#121316] text-[#121316] text-sm font-medium rounded-lg hover:bg-[#F8F8F7] cursor-pointer"
+              >
+                <MessageSquare className="w-4 h-4" /> Chatear
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleBookPro()}
+              className="flex-1 md:flex-none px-6 py-2.5 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
+            >
+              Reservar con {pro.display_name.split(' ')[0]}
+            </button>
+          </div>
         </div>
       </div>
 

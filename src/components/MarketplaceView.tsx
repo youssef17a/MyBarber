@@ -101,7 +101,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                   Encuentra tu barbero, compara trabajos reales y reserva en segundos.
                 </h1>
                 <p className="text-base text-[#525866] leading-relaxed max-w-xl">
-                  Conecta con barberías consolidadas, barberos independientes y especialistas a domicilio con disponibilidad calculada en tiempo real.
+                  Explora barberías con local físico y peluqueros que atienden a domicilio con disponibilidad calculada en tiempo real.
                 </p>
               </div>
 
@@ -284,7 +284,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
             </div>
 
             <div className="relative h-[360px] bg-[#F3F2EF] border border-[#E6E5E1] rounded-lg overflow-hidden p-6 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-              {barbershops.map((shop) => (
+              {modality !== 'home' && barbershops.map((shop) => (
                 <button
                   key={shop.id}
                   type="button"
@@ -300,7 +300,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                   <p className="text-xs font-mono-num text-[#121316]">Desde {formatEur(shop.min_price_cents)} · {shop.rating_avg.toFixed(1)} ★</p>
                 </button>
               ))}
-              {professionals.filter((p) => p.home_service_enabled).map((pro) => (
+              {modality !== 'shop' && professionals.filter((p) => p.home_service_enabled).map((pro) => (
                 <button
                   key={pro.id}
                   type="button"
@@ -403,18 +403,19 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
           </div>
         )}
 
-        {/* Professionals Section (Shop + Independent + Home Service) */}
+        {/* Home-Service Professionals Section (Only barbers working at home on main page) */}
+        {modality !== 'shop' && (
         <div className="space-y-5">
           <div className="flex items-baseline justify-between">
             <h2 className="font-display text-2xl font-bold text-[#121316]">
-              {modality === 'home' ? 'Profesionales a Domicilio' : 'Barberos y Estilistas Verificados'}
+              Peluqueros a Domicilio
             </h2>
-            <span className="text-xs font-mono-num text-[#525866]">{professionals.length} profesionales</span>
+            <span className="text-xs font-mono-num text-[#525866]">{professionals.length} a domicilio</span>
           </div>
 
           {professionals.length === 0 ? (
             <p className="text-sm text-[#525866] py-8 border border-[#E6E5E1] bg-white rounded-xl text-center">
-              No hay profesionales disponibles con los filtros actuales.
+              No hay peluqueros a domicilio disponibles con los filtros actuales.
             </p>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -500,6 +501,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
             </div>
           )}
         </div>
+        )}
 
         {/* Active Promotions Strip */}
         {promotions.length > 0 && (

@@ -357,6 +357,38 @@ export function initDatabase(): void {
       body TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS chat_threads (
+      id TEXT PRIMARY KEY,
+      participant_a_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      participant_b_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      context_type TEXT NOT NULL DEFAULT 'direct',
+      barbershop_id TEXT REFERENCES barbershops(id) ON DELETE SET NULL,
+      professional_id TEXT REFERENCES professionals(id) ON DELETE SET NULL,
+      booking_id TEXT REFERENCES bookings(id) ON DELETE SET NULL,
+      context_label TEXT DEFAULT '',
+      last_message_preview TEXT DEFAULT '',
+      last_message_at TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      UNIQUE (participant_a_id, participant_b_id)
+    );
+
+    CREATE TABLE IF NOT EXISTS chat_messages (
+      id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,
+      sender_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      client_msg_id TEXT,
+      body TEXT NOT NULL,
+      is_read INTEGER NOT NULL DEFAULT 0,
+      read_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_chat_client_msg
+      ON chat_messages(thread_id, sender_user_id, client_msg_id)
+      WHERE client_msg_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_chat_messages_thread
+      ON chat_messages(thread_id, created_at);
   `);
 
   const tplNow = new Date().toISOString();

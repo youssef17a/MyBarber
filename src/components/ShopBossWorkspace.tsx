@@ -8,6 +8,7 @@ import {
   Clock,
   List,
   MapPin,
+  MessageSquare,
   Plus,
   Scissors,
   Search,
@@ -16,7 +17,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { BookingRow, PromotionItem, ServiceItem } from '../types';
+import { BookingRow, ChatLaunchTarget, PromotionItem, ServiceItem } from '../types';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 
 export interface ShopEmployeeRow {
@@ -93,6 +94,7 @@ interface ShopBossWorkspaceProps {
   setErrorMsg: (msg: string) => void;
   updateBookingStatus: (bookingId: string, status: string) => Promise<void>;
   onNavigateSection?: (sec: string) => void;
+  onStartChat?: (target: ChatLaunchTarget) => void;
 }
 
 const WEEKDAYS_UI = [
@@ -166,6 +168,7 @@ export function ShopBossWorkspace({
   setErrorMsg,
   updateBookingStatus,
   onNavigateSection,
+  onStartChat,
 }: ShopBossWorkspaceProps) {
   const todayYmd = toLocalYmd(new Date());
 
@@ -825,6 +828,23 @@ export function ShopBossWorkspace({
             Cancelar
           </button>
         </>
+      )}
+      {onStartChat && (
+        <button
+          type="button"
+          onClick={() =>
+            onStartChat({
+              bookingId: b.id,
+              contextType: 'booking',
+              contextLabel: `${b.booking_code} · ${b.client_name}`,
+            })
+          }
+          className="inline-flex items-center gap-1 px-2 py-1 border border-[#D8D7D2] text-[#121316] text-[11px] font-medium rounded-md cursor-pointer hover:border-[#121316]"
+          title="Enviar mensaje al cliente"
+        >
+          <MessageSquare className="w-3 h-3" />
+          Mensaje
+        </button>
       )}
     </div>
   );
@@ -1527,6 +1547,22 @@ export function ShopBossWorkspace({
                             onChange={(e) => handleUploadEmpAvatar(emp.id, e)}
                           />
                         </label>
+                        {onStartChat && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onStartChat({
+                                professionalId: emp.professional_id,
+                                contextType: 'team',
+                                contextLabel: emp.display_name,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D8D7D2] text-[#121316] rounded-lg text-xs font-medium cursor-pointer hover:border-[#121316]"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            Mensaje
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => startEditEmployee(emp)}

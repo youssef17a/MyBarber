@@ -25,6 +25,7 @@ import {
   getAvailableSlots,
 } from './availability.ts';
 import { buildOpenApiSpec } from './openapi.ts';
+import { broadcastToUsers, getOnlineUserIds } from './chatWs.ts';
 
 interface AuthRequest extends Request {
   session?: SessionPayload;
@@ -623,8 +624,8 @@ export function createApiRouter() {
         };
       })
       .filter((p) => {
-        if (modality === 'home' && !p.home_service_enabled) return false;
-        if (modality === 'shop' && p.work_mode === 'home') return false;
+        if (!p.home_service_enabled) return false;
+        if (modality === 'shop') return false;
         if (city !== 'all' && String(p.home_base_city || '').toLowerCase() !== city.toLowerCase()) return false;
         if (specialty !== 'all' && !p.specialties.some((sp) => sp.toLowerCase() === specialty.toLowerCase())) return false;
         if (minRating > 0 && Number(p.rating_avg) < minRating) return false;
@@ -3119,6 +3120,560 @@ export function createApiRouter() {
         impersonatedBy: req.session!.email,
       },
     });
+  });
+
+  // ---------------- REAL-TIME MESSAGING / CHAT PLATFORM ----------------
+  const formatThreadForUser = (row: Record<string, unknown>, viewerUid: string, onlineSet: Set<string>) => {
+    const isA = row.participant_a_id === viewerUid;
+    const otherUserId = String(isA ? row.participant_b_id : row.participant_a_id);
+    const otherUser = db
+      .prepare('SELECT id, full_name, avatar_url, role FROM users WHERE id = ?')
+      .get(otherUserId) as { id: string; full_name: string; avatar_url: string | null; role: string } | undefined;
+    const unreadRow = db
+      .prepare(
+        `SELECT COUNT(*) as c FROM chat_messages
+         WHERE thread_id = ? AND sender_user_id != ? AND is_read = 0`
+      )
+      .get(String(row.id), viewerUid) as { c: number };
+
+    return {
+      id: String(row.id),
+      otherUserId,
+      otherFullName: otherUser?.full_name || 'Usuario',
+      otherAvatarUrl: otherUser?.avatar_url || null,
+      otherRole: otherUser?.role || 'client',
+      contextType: String(row.context_type || 'direct'),
+      barbershopId: (row.barbershop_id as string | null) || null,
+      professionalId: (row.professional_id as string | null) || null,
+      bookingId: (row.booking_id as string | null) || null,
+      contextLabel: String(row.context_label || ''),
+      lastMessagePreview: String(row.last_message_preview || ''),
+      lastMessageAt: String(row.last_message_at || row.created_at),
+      unreadCount: Number(unreadRow?.c || 0),
+      isOnline: onlineSet.has(otherUserId),
+    };
+  };
+
+  router.get('/chat/unread', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) as c
+         FROM chat_messages m
+         JOIN chat_threads t ON t.id = m.thread_id
+         WHERE (t.participant_a_id = ? OR t.participant_b_id = ?)
+           AND m.sender_user_id != ?
+           AND m.is_read = 0`
+      )
+      .get(uid, uid, uid) as { c: number };
+    res.json({ unreadCount: Number(row?.c || 0) });
+  });
+
+  router.get('/chat/contacts', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const role = req.session!.role;
+    const onlineSet = getOnlineUserIds();
+    const map = new Map<
+      string,
+      {
+        userId: string;
+        fullName: string;
+        avatarUrl: string | null;
+        role: string;
+        subtitle: string;
+        contextType: string;
+        barbershopId: string | null;
+        professionalId: string | null;
+        isOnline: boolean;
+      }
+    >();
+
+    if (role === 'client' || role === 'superadmin') {
+      const shops = db
+        .prepare(
+          `SELECT b.id as barbershop_id, b.name as shop_name, b.logo_url, u.id as user_id, u.full_name, u.avatar_url, u.role
+           FROM barbershops b
+           JOIN users u ON u.id = b.owner_user_id
+           WHERE b.status = 'active' AND u.is_active = 1 AND u.id != ?`
+        )
+        .all(uid) as Array<Record<string, unknown>>;
+      for (const s of shops) {
+        const contactUid = String(s.user_id);
+        map.set(contactUid, {
+          userId: contactUid,
+          fullName: String(s.shop_name || s.full_name),
+          avatarUrl: (s.logo_url as string | null) || (s.avatar_url as string | null) || null,
+          role: String(s.role),
+          subtitle: `Barbería · ${String(s.full_name)}`,
+          contextType: 'shop',
+          barbershopId: String(s.barbershop_id),
+          professionalId: null,
+          isOnline: onlineSet.has(contactUid),
+        });
+      }
+
+      const pros = db
+        .prepare(
+          `SELECT p.id as professional_id, p.display_name, p.avatar_url, p.home_service_enabled,
+                  u.id as user_id, u.role, bs.id as barbershop_id, bs.name as shop_name
+           FROM professionals p
+           JOIN users u ON u.id = p.user_id
+           LEFT JOIN employees e ON e.professional_id = p.id AND e.status = 'active'
+           LEFT JOIN barbershops bs ON bs.id = e.barbershop_id
+           WHERE u.is_active = 1 AND u.id != ? AND (bs.id IS NULL OR bs.status = 'active')`
+        )
+        .all(uid) as Array<Record<string, unknown>>;
+      for (const p of pros) {
+        const contactUid = String(p.user_id);
+        if (!map.has(contactUid)) {
+          map.set(contactUid, {
+            userId: contactUid,
+            fullName: String(p.display_name),
+            avatarUrl: (p.avatar_url as string | null) || null,
+            role: String(p.role),
+            subtitle: p.home_service_enabled
+              ? 'Peluquero a domicilio'
+              : p.shop_name
+              ? `Peluquero en ${String(p.shop_name)}`
+              : 'Peluquero',
+            contextType: 'pro',
+            barbershopId: (p.barbershop_id as string | null) || null,
+            professionalId: String(p.professional_id),
+            isOnline: onlineSet.has(contactUid),
+          });
+        }
+      }
+    }
+
+    if (role === 'barbershop_admin') {
+      const team = db
+        .prepare(
+          `SELECT p.id as professional_id, p.display_name, p.avatar_url, e.role_title, b.id as barbershop_id,
+                  u.id as user_id, u.role
+           FROM barbershops b
+           JOIN employees e ON e.barbershop_id = b.id
+           JOIN professionals p ON p.id = e.professional_id
+           JOIN users u ON u.id = p.user_id
+           WHERE b.owner_user_id = ? AND e.status = 'active' AND u.is_active = 1 AND u.id != ?`
+        )
+        .all(uid, uid) as Array<Record<string, unknown>>;
+      for (const t of team) {
+        const contactUid = String(t.user_id);
+        map.set(contactUid, {
+          userId: contactUid,
+          fullName: String(t.display_name),
+          avatarUrl: (t.avatar_url as string | null) || null,
+          role: String(t.role),
+          subtitle: `Tu equipo · ${String(t.role_title)}`,
+          contextType: 'team',
+          barbershopId: String(t.barbershop_id),
+          professionalId: String(t.professional_id),
+          isOnline: onlineSet.has(contactUid),
+        });
+      }
+
+      const clients = db
+        .prepare(
+          `SELECT DISTINCT u.id as user_id, u.full_name, u.avatar_url, u.role, b.id as barbershop_id
+           FROM bookings bk
+           JOIN barbershops b ON b.id = bk.barbershop_id
+           JOIN users u ON u.id = bk.client_user_id
+           WHERE b.owner_user_id = ? AND u.is_active = 1 AND u.id != ?`
+        )
+        .all(uid, uid) as Array<Record<string, unknown>>;
+      for (const c of clients) {
+        const contactUid = String(c.user_id);
+        if (!map.has(contactUid)) {
+          map.set(contactUid, {
+            userId: contactUid,
+            fullName: String(c.full_name),
+            avatarUrl: (c.avatar_url as string | null) || null,
+            role: String(c.role),
+            subtitle: 'Cliente con reserva en tu barbería',
+            contextType: 'booking',
+            barbershopId: String(c.barbershop_id),
+            professionalId: null,
+            isOnline: onlineSet.has(contactUid),
+          });
+        }
+      }
+    }
+
+    if (role === 'barber' || role === 'independent_pro') {
+      const bosses = db
+        .prepare(
+          `SELECT b.id as barbershop_id, b.name as shop_name, b.logo_url, u.id as user_id, u.full_name, u.avatar_url, u.role
+           FROM professionals p
+           JOIN employees e ON e.professional_id = p.id
+           JOIN barbershops b ON b.id = e.barbershop_id
+           JOIN users u ON u.id = b.owner_user_id
+           WHERE p.user_id = ? AND e.status = 'active' AND u.is_active = 1 AND u.id != ?`
+        )
+        .all(uid, uid) as Array<Record<string, unknown>>;
+      for (const b of bosses) {
+        const contactUid = String(b.user_id);
+        map.set(contactUid, {
+          userId: contactUid,
+          fullName: String(b.full_name),
+          avatarUrl: (b.logo_url as string | null) || (b.avatar_url as string | null) || null,
+          role: String(b.role),
+          subtitle: `Jefe · ${String(b.shop_name)}`,
+          contextType: 'team',
+          barbershopId: String(b.barbershop_id),
+          professionalId: null,
+          isOnline: onlineSet.has(contactUid),
+        });
+      }
+
+      const clients = db
+        .prepare(
+          `SELECT DISTINCT u.id as user_id, u.full_name, u.avatar_url, u.role
+           FROM bookings bk
+           JOIN professionals p ON p.id = bk.professional_id
+           JOIN users u ON u.id = bk.client_user_id
+           WHERE p.user_id = ? AND u.is_active = 1 AND u.id != ?`
+        )
+        .all(uid, uid) as Array<Record<string, unknown>>;
+      for (const c of clients) {
+        const contactUid = String(c.user_id);
+        if (!map.has(contactUid)) {
+          map.set(contactUid, {
+            userId: contactUid,
+            fullName: String(c.full_name),
+            avatarUrl: (c.avatar_url as string | null) || null,
+            role: String(c.role),
+            subtitle: 'Cliente con reserva contigo',
+            contextType: 'booking',
+            barbershopId: null,
+            professionalId: null,
+            isOnline: onlineSet.has(contactUid),
+          });
+        }
+      }
+    }
+
+    res.json({ contacts: Array.from(map.values()) });
+  });
+
+  router.get('/chat/threads', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const onlineSet = getOnlineUserIds();
+    const rows = db
+      .prepare(
+        `SELECT * FROM chat_threads
+         WHERE participant_a_id = ? OR participant_b_id = ?
+         ORDER BY last_message_at DESC`
+      )
+      .all(uid, uid) as Array<Record<string, unknown>>;
+
+    res.json({ threads: rows.map((r) => formatThreadForUser(r, uid, onlineSet)) });
+  });
+
+  router.post('/chat/threads', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const role = req.session!.role;
+    const { targetUserId, barbershopId, professionalId, bookingId, contextType, contextLabel } = req.body as {
+      targetUserId?: string;
+      barbershopId?: string;
+      professionalId?: string;
+      bookingId?: string;
+      contextType?: string;
+      contextLabel?: string;
+    };
+
+    let resolvedTargetUid = targetUserId ? targetUserId.trim() : '';
+    let resolvedShopId = barbershopId || null;
+    let resolvedProId = professionalId || null;
+    let resolvedBookingId = bookingId || null;
+    let resolvedType = contextType || 'direct';
+    let resolvedLabel = (contextLabel || '').trim();
+
+    if (bookingId) {
+      const bk = db
+        .prepare(
+          `SELECT bk.id, bk.booking_code, bk.client_user_id, bk.barbershop_id, bk.professional_id,
+                  p.user_id as pro_user_id, b.owner_user_id as shop_owner_id, b.name as shop_name
+           FROM bookings bk
+           JOIN professionals p ON p.id = bk.professional_id
+           LEFT JOIN barbershops b ON b.id = bk.barbershop_id
+           WHERE bk.id = ?`
+        )
+        .get(bookingId) as Record<string, unknown> | undefined;
+      if (!bk) {
+        res.status(404).json({ error: 'Reserva no encontrada.' });
+        return;
+      }
+      const isParticipant =
+        role === 'superadmin' ||
+        bk.client_user_id === uid ||
+        bk.pro_user_id === uid ||
+        bk.shop_owner_id === uid;
+      if (!isParticipant) {
+        res.status(403).json({ error: 'No tienes acceso a esa reserva.' });
+        return;
+      }
+      if (!resolvedTargetUid) {
+        resolvedTargetUid = bk.client_user_id === uid ? String(bk.pro_user_id) : String(bk.client_user_id);
+      }
+      resolvedShopId = (bk.barbershop_id as string | null) || resolvedShopId;
+      resolvedProId = String(bk.professional_id);
+      resolvedType = 'booking';
+      if (!resolvedLabel) resolvedLabel = `Reserva ${String(bk.booking_code)}`;
+    } else if (!resolvedTargetUid && professionalId) {
+      const pro = db
+        .prepare('SELECT id, user_id, display_name FROM professionals WHERE id = ?')
+        .get(professionalId) as { id: string; user_id: string; display_name: string } | undefined;
+      if (!pro) {
+        res.status(404).json({ error: 'Profesional no encontrado.' });
+        return;
+      }
+      resolvedTargetUid = pro.user_id;
+      resolvedProId = pro.id;
+      resolvedType = 'pro';
+      if (!resolvedLabel) resolvedLabel = pro.display_name;
+    } else if (!resolvedTargetUid && barbershopId) {
+      const shop = db
+        .prepare("SELECT id, owner_user_id, name FROM barbershops WHERE id = ? AND status = 'active'")
+        .get(barbershopId) as { id: string; owner_user_id: string; name: string } | undefined;
+      if (!shop) {
+        res.status(404).json({ error: 'Barbería no encontrada.' });
+        return;
+      }
+      resolvedTargetUid = shop.owner_user_id;
+      resolvedShopId = shop.id;
+      resolvedType = 'shop';
+      if (!resolvedLabel) resolvedLabel = shop.name;
+    }
+
+    if (!resolvedTargetUid) {
+      res.status(400).json({ error: 'Indica el destinatario de la conversación.' });
+      return;
+    }
+    if (resolvedTargetUid === uid) {
+      res.status(400).json({ error: 'No puedes abrir un chat contigo mismo.' });
+      return;
+    }
+
+    const targetUser = db
+      .prepare('SELECT id, full_name, role, is_active FROM users WHERE id = ?')
+      .get(resolvedTargetUid) as { id: string; full_name: string; role: string; is_active: number } | undefined;
+    if (!targetUser || !targetUser.is_active) {
+      res.status(404).json({ error: 'Usuario destinatario no disponible.' });
+      return;
+    }
+
+    // Tenant / role authorization guard for opening direct threads
+    if (role === 'client') {
+      const allowedTarget = ['barbershop_admin', 'barber', 'independent_pro', 'superadmin'].includes(targetUser.role);
+      if (!allowedTarget) {
+        res.status(403).json({ error: 'Los clientes solo pueden chatear con barberías o peluqueros.' });
+        return;
+      }
+    }
+
+    const [partA, partB] = [uid, resolvedTargetUid].sort();
+    let thread = db
+      .prepare('SELECT * FROM chat_threads WHERE participant_a_id = ? AND participant_b_id = ?')
+      .get(partA, partB) as Record<string, unknown> | undefined;
+
+    if (!thread) {
+      const id = `thr_${crypto.randomUUID()}`;
+      const now = new Date().toISOString();
+      db.prepare(
+        `INSERT INTO chat_threads (
+          id, participant_a_id, participant_b_id, context_type, barbershop_id, professional_id, booking_id, context_label, last_message_preview, last_message_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?)`
+      ).run(id, partA, partB, resolvedType, resolvedShopId, resolvedProId, resolvedBookingId, resolvedLabel, now, now);
+      thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(id) as Record<string, unknown>;
+    } else if (resolvedLabel || resolvedShopId || resolvedProId || resolvedBookingId) {
+      db.prepare(
+        `UPDATE chat_threads SET
+          context_type = COALESCE(?, context_type),
+          barbershop_id = COALESCE(?, barbershop_id),
+          professional_id = COALESCE(?, professional_id),
+          booking_id = COALESCE(?, booking_id),
+          context_label = CASE WHEN ? != '' THEN ? ELSE context_label END
+         WHERE id = ?`
+      ).run(
+        resolvedType,
+        resolvedShopId,
+        resolvedProId,
+        resolvedBookingId,
+        resolvedLabel,
+        resolvedLabel,
+        String(thread.id)
+      );
+      thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(String(thread.id)) as Record<string, unknown>;
+    }
+
+    const onlineSet = getOnlineUserIds();
+    res.status(201).json({ thread: formatThreadForUser(thread, uid, onlineSet) });
+  });
+
+  router.get('/chat/threads/:id/messages', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!thread) {
+      res.status(404).json({ error: 'Conversación no encontrada.' });
+      return;
+    }
+    if (thread.participant_a_id !== uid && thread.participant_b_id !== uid) {
+      res.status(403).json({ error: 'No perteneces a esta conversación.' });
+      return;
+    }
+
+    const readAt = new Date().toISOString();
+    const upd = db
+      .prepare(
+        `UPDATE chat_messages SET is_read = 1, read_at = ?
+         WHERE thread_id = ? AND sender_user_id != ? AND is_read = 0`
+      )
+      .run(readAt, String(thread.id), uid);
+
+    if (upd.changes > 0) {
+      const otherId = String(thread.participant_a_id === uid ? thread.participant_b_id : thread.participant_a_id);
+      broadcastToUsers([otherId], {
+        type: 'chat:read',
+        threadId: String(thread.id),
+        readerUserId: uid,
+        readAt,
+      });
+    }
+
+    const messages = db
+      .prepare(
+        `SELECT m.*, u.full_name as sender_name, u.avatar_url as sender_avatar, u.role as sender_role
+         FROM chat_messages m
+         JOIN users u ON u.id = m.sender_user_id
+         WHERE m.thread_id = ?
+         ORDER BY m.created_at ASC`
+      )
+      .all(String(thread.id));
+
+    const onlineSet = getOnlineUserIds();
+    res.json({ thread: formatThreadForUser(thread, uid, onlineSet), messages });
+  });
+
+  router.post('/chat/threads/:id/messages', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!thread) {
+      res.status(404).json({ error: 'Conversación no encontrada.' });
+      return;
+    }
+    if (thread.participant_a_id !== uid && thread.participant_b_id !== uid) {
+      res.status(403).json({ error: 'No perteneces a esta conversación.' });
+      return;
+    }
+
+    const { body, clientMsgId } = req.body as { body?: string; clientMsgId?: string };
+    const cleanBody = (body || '').trim();
+    if (!cleanBody) {
+      res.status(400).json({ error: 'Escribe un mensaje antes de enviar.' });
+      return;
+    }
+    if (cleanBody.length > 2000) {
+      res.status(400).json({ error: 'El mensaje no puede superar 2000 caracteres.' });
+      return;
+    }
+
+    const cleanClientId = clientMsgId ? clientMsgId.trim() : null;
+    if (cleanClientId) {
+      const existing = db
+        .prepare(
+          `SELECT m.*, u.full_name as sender_name, u.avatar_url as sender_avatar, u.role as sender_role
+           FROM chat_messages m
+           JOIN users u ON u.id = m.sender_user_id
+           WHERE m.thread_id = ? AND m.sender_user_id = ? AND m.client_msg_id = ?`
+        )
+        .get(String(thread.id), uid, cleanClientId);
+      if (existing) {
+        res.status(200).json({ message: existing });
+        return;
+      }
+    }
+
+    const msgId = `msg_${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+    const preview = cleanBody.slice(0, 120);
+
+    db.prepare(
+      `INSERT INTO chat_messages (id, thread_id, sender_user_id, client_msg_id, body, is_read, created_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?)`
+    ).run(msgId, String(thread.id), uid, cleanClientId, cleanBody, now);
+
+    db.prepare(`UPDATE chat_threads SET last_message_preview = ?, last_message_at = ? WHERE id = ?`).run(
+      preview,
+      now,
+      String(thread.id)
+    );
+
+    const message = db
+      .prepare(
+        `SELECT m.*, u.full_name as sender_name, u.avatar_url as sender_avatar, u.role as sender_role
+         FROM chat_messages m
+         JOIN users u ON u.id = m.sender_user_id
+         WHERE m.id = ?`
+      )
+      .get(msgId) as Record<string, unknown>;
+
+    const otherId = String(thread.participant_a_id === uid ? thread.participant_b_id : thread.participant_a_id);
+    const onlineSet = getOnlineUserIds();
+    if (!onlineSet.has(otherId)) {
+      notifyUser(
+        otherId,
+        'chat_message',
+        `Nuevo mensaje de ${String(message.sender_name || 'Usuario')}`,
+        preview
+      );
+    }
+
+    broadcastToUsers([uid, otherId], {
+      type: 'chat:message',
+      threadId: String(thread.id),
+      message,
+    });
+
+    res.status(201).json({ message });
+  });
+
+  router.post('/chat/threads/:id/read', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const thread = db.prepare('SELECT * FROM chat_threads WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!thread) {
+      res.status(404).json({ error: 'Conversación no encontrada.' });
+      return;
+    }
+    if (thread.participant_a_id !== uid && thread.participant_b_id !== uid) {
+      res.status(403).json({ error: 'No perteneces a esta conversación.' });
+      return;
+    }
+
+    const readAt = new Date().toISOString();
+    const upd = db
+      .prepare(
+        `UPDATE chat_messages SET is_read = 1, read_at = ?
+         WHERE thread_id = ? AND sender_user_id != ? AND is_read = 0`
+      )
+      .run(readAt, String(thread.id), uid);
+
+    if (upd.changes > 0) {
+      const otherId = String(thread.participant_a_id === uid ? thread.participant_b_id : thread.participant_a_id);
+      broadcastToUsers([otherId], {
+        type: 'chat:read',
+        threadId: String(thread.id),
+        readerUserId: uid,
+        readAt,
+      });
+    }
+
+    res.json({ ok: true, markedRead: upd.changes });
   });
 
   return router;

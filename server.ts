@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import http from 'node:http';
 import express from 'express';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -7,6 +8,7 @@ import rateLimit from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
 import { initDatabase, db } from './server/db.ts';
 import { createApiRouter } from './server/routes.ts';
+import { attachChatWebSocket } from './server/chatWs.ts';
 import { PORT, PUBLIC_BASE_URL, SERVER_DOMAIN, UPLOADS_DIR } from './server/config.ts';
 
 async function bootstrapServer() {
@@ -87,7 +89,10 @@ async function bootstrapServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  attachChatWebSocket(httpServer);
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`MYBARBER server listening on http://0.0.0.0:${PORT} (domain: ${SERVER_DOMAIN})`);
   });
 }

@@ -1,5 +1,5 @@
 import { AuthUser } from '../types';
-import { Menu, X } from 'lucide-react';
+import { Menu, MessageSquare, X } from 'lucide-react';
 import { useState } from 'react';
 
 export type AppRoute =
@@ -17,9 +17,11 @@ interface NavbarProps {
   onNavigate: (r: AppRoute) => void;
   user: AuthUser | null;
   onOpenAuth: () => void;
+  unreadChatCount?: number;
+  onOpenMessages?: () => void;
 }
 
-export function Navbar({ route, onNavigate, user, onOpenAuth }: NavbarProps) {
+export function Navbar({ route, onNavigate, user, onOpenAuth, unreadChatCount = 0, onOpenMessages }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const linkClass = (active: boolean) =>
@@ -87,16 +89,33 @@ export function Navbar({ route, onNavigate, user, onOpenAuth }: NavbarProps) {
           )}
         </nav>
 
-        {/* Zone 3: 1 Primary CTA */}
-        <div className="flex items-center gap-3 shrink-0">
+        {/* Zone 3: Chat + Primary CTA */}
+        <div className="flex items-center gap-2.5 shrink-0">
           {user ? (
-            <button
-              type="button"
-              onClick={() => handleNav({ view: 'dashboard' })}
-              className="px-4 py-2 text-xs sm:text-sm font-medium bg-[#121316] text-white rounded-lg hover:bg-[#272A30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Mi Panel
-            </button>
+            <>
+              {onOpenMessages && (
+                <button
+                  type="button"
+                  onClick={onOpenMessages}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium border border-[#D8D7D2] text-[#121316] rounded-lg hover:bg-[#F8F8F7] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                  <span>Mensajes</span>
+                  {unreadChatCount > 0 && (
+                    <span className="px-1.5 py-0.5 bg-[#9A6B2F] text-white text-[10px] font-mono-num font-bold rounded">
+                      {unreadChatCount}
+                    </span>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => handleNav({ view: 'dashboard' })}
+                className="px-4 py-2 text-xs sm:text-sm font-medium bg-[#121316] text-white rounded-lg hover:bg-[#272A30] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Mi Panel
+              </button>
+            </>
           ) : (
             <button
               type="button"

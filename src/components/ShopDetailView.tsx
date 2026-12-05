@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair } from 'lucide-react';
+import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair, MessageSquare } from 'lucide-react';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
-import { PortfolioItem, ReviewItem, ServiceItem } from '../types';
+import { ChatLaunchTarget, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 
@@ -9,6 +9,7 @@ interface ShopDetailViewProps {
   slug: string;
   onNavigate: (r: AppRoute) => void;
   onBook: (target: BookingTarget) => void;
+  onStartChat?: (target: ChatLaunchTarget) => void;
 }
 
 interface ShopDetailPayload {
@@ -48,7 +49,7 @@ interface ShopDetailPayload {
   reviews: ReviewItem[];
 }
 
-export function ShopDetailView({ slug, onNavigate, onBook }: ShopDetailViewProps) {
+export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDetailViewProps) {
   const [data, setData] = useState<ShopDetailPayload | null>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -128,10 +129,19 @@ export function ShopDetailView({ slug, onNavigate, onBook }: ShopDetailViewProps
               </span>
             </div>
             <p className="text-sm text-[#525866] leading-relaxed">{shop.description}</p>
-            <div className="flex flex-wrap gap-4 text-xs text-[#525866] pt-1">
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866] pt-1">
               <span className="inline-flex items-center gap-1.5"><Phone className="w-3.5 h-3.5" /> {shop.phone}</span>
               <span className="inline-flex items-center gap-1.5"><Mail className="w-3.5 h-3.5" /> {shop.email}</span>
               {shop.instagram && <span>{shop.instagram}</span>}
+              {onStartChat && (
+                <button
+                  type="button"
+                  onClick={() => onStartChat({ barbershopId: shop.id, contextType: 'shop', contextLabel: shop.name })}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#121316] text-[#121316] rounded-lg font-medium hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
+                >
+                  <MessageSquare className="w-3.5 h-3.5" /> Chatear con la barbería
+                </button>
+              )}
             </div>
           </div>
 
@@ -210,6 +220,23 @@ export function ShopDetailView({ slug, onNavigate, onBook }: ShopDetailViewProps
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
+                  {onStartChat && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStartChat({
+                          professionalId: member.id,
+                          barbershopId: shop.id,
+                          contextType: 'pro',
+                          contextLabel: member.display_name,
+                        })
+                      }
+                      className="p-1.5 border border-[#D8D7D2] text-[#121316] rounded-lg hover:bg-[#F8F8F7] cursor-pointer"
+                      title={`Chatear con ${member.display_name}`}
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onNavigate({ view: 'pro', slug: member.slug })}

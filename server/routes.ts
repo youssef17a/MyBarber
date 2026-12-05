@@ -2101,8 +2101,12 @@ export function createApiRouter() {
           from_name: string;
         }
       | undefined;
-    if (!cfg || !cfg.host || !toEmail) {
-      res.status(400).json({ error: 'Guarda primero el servidor SMTP y escribe un correo destinatario de prueba.' });
+    if (!cfg || !cfg.host) {
+      res.status(400).json({ error: 'Falta guardar el servidor SMTP (ej. smtp.gmail.com) antes de probar.' });
+      return;
+    }
+    if (!toEmail || !toEmail.trim()) {
+      res.status(400).json({ error: 'Escribe el correo destinatario en la casilla de prueba antes de enviar.' });
       return;
     }
     try {

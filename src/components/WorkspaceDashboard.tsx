@@ -115,7 +115,7 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
   const [smtpEncryption, setSmtpEncryption] = useState('tls');
   const [smtpFromAddress, setSmtpFromAddress] = useState(`no-reply@${SERVER_DOMAIN}`);
   const [smtpFromName, setSmtpFromName] = useState('MYBARBER');
-  const [smtpTestEmail, setSmtpTestEmail] = useState('');
+  const [smtpTestEmail, setSmtpTestEmail] = useState(user.email || '');
   const [smtpSaving, setSmtpSaving] = useState(false);
   const [smtpTesting, setSmtpTesting] = useState(false);
   const [smtpFeedback, setSmtpFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -1243,17 +1243,29 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <input type="email" value={smtpTestEmail} onChange={(e) => setSmtpTestEmail(e.target.value)} placeholder="correo-prueba@ejemplo.es" className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg" />
+                    <input
+                      type="email"
+                      value={smtpTestEmail}
+                      onChange={(e) => setSmtpTestEmail(e.target.value)}
+                      placeholder="Destinatario de prueba (ej. tu@correo.com)"
+                      aria-label="Destinatario de prueba"
+                      className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg min-w-[230px]"
+                    />
                     <button
                       type="button"
                       disabled={smtpTesting}
                       onClick={async () => {
+                        const target = smtpTestEmail.trim();
+                        if (!target) {
+                          setSmtpFeedback({ type: 'err', text: 'Escribe primero un correo destinatario en la casilla de prueba.' });
+                          return;
+                        }
                         setSmtpTesting(true);
                         setSmtpFeedback(null);
                         try {
                           const r = await apiFetch<{ message: string }>('/superadmin/smtp/test', {
                             method: 'POST',
-                            body: JSON.stringify({ toEmail: smtpTestEmail }),
+                            body: JSON.stringify({ toEmail: target }),
                           });
                           setSmtpFeedback({ type: 'ok', text: r.message });
                           notifyOk(r.message);

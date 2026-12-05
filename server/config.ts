@@ -17,8 +17,25 @@ for (const dir of [DATA_DIR, UPLOADS_DIR, PORTFOLIO_UPLOADS_DIR]) {
   }
 }
 
-// Ephemeral in-memory fallback if SESSION_SECRET env var is not configured
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+function resolveSessionSecret(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16) {
+    return process.env.SESSION_SECRET.trim();
+  }
+  const secretFile = path.join(DATA_DIR, '.session_secret');
+  try {
+    if (fs.existsSync(secretFile)) {
+      const existing = fs.readFileSync(secretFile, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(secretFile, generated, { mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+const SESSION_SECRET = resolveSessionSecret();
 const ENCRYPTION_KEY = crypto.createHash('sha256').update(SESSION_SECRET).digest();
 
 export function hashPassword(password: string): string {

@@ -403,6 +403,8 @@ export function initDatabase(): void {
   setPlatformDefault.run('reservation_hold_minutes', '15');
   setPlatformDefault.run('map_provider', 'openstreetmap_leaflet');
 
+  db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@amrani09.ddns.net', 'MYBARBER', ?)`).run(tplNow);
+
   seedInitialData();
 }
 

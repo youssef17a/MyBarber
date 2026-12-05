@@ -2006,25 +2006,69 @@ export function createApiRouter() {
       fromAddress?: string;
       fromName?: string;
     };
+    const cleanHost = (host || '').trim();
+    const cleanPort = Number(port || 587);
+    const cleanUser = (username || '').trim();
+    if (!cleanHost) {
+      res.status(400).json({ error: 'Indica el servidor SMTP (por ejemplo smtp.gmail.com).' });
+      return;
+    }
+    if (!Number.isFinite(cleanPort) || cleanPort < 1 || cleanPort > 65535) {
+      res.status(400).json({ error: 'Puerto SMTP inválido (usa 587 o 465).' });
+      return;
+    }
+
+    let cleanPass = typeof password === 'string' ? password.trim() : '';
+    if (cleanPass && cleanHost.toLowerCase().includes('gmail') && /^[a-z0-9]{4}(\s+[a-z0-9]{4}){3}$/i.test(cleanPass)) {
+      cleanPass = cleanPass.replace(/\s+/g, '');
+    }
+
     const existing = db.prepare('SELECT encrypted_password FROM smtp_settings WHERE id = 1').get() as
       | { encrypted_password: string }
       | undefined;
-    const encryptedPass = password ? encryptSecret(password) : existing?.encrypted_password || '';
+    const encryptedPass = cleanPass ? encryptSecret(cleanPass) : existing?.encrypted_password || '';
     const encMode = ['tls', 'ssl', 'none'].includes(encryption || '') ? encryption! : 'tls';
+    const runtimeCfg = getPlatformConfig();
+    const cleanFrom = (fromAddress || cleanUser || `no-reply@${runtimeCfg.server_domain || SERVER_DOMAIN}`).trim();
+    const now = new Date().toISOString();
+
     db.prepare(
-      `UPDATE smtp_settings SET host = ?, port = ?, username = ?, encrypted_password = ?, encryption = ?, from_address = ?, from_name = ?, updated_at = ? WHERE id = 1`
+      `INSERT INTO smtp_settings (id, host, port, username, encrypted_password, encryption, from_address, from_name, updated_at)
+       VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         host = excluded.host,
+         port = excluded.port,
+         username = excluded.username,
+         encrypted_password = excluded.encrypted_password,
+         encryption = excluded.encryption,
+         from_address = excluded.from_address,
+         from_name = excluded.from_name,
+         updated_at = excluded.updated_at`
     ).run(
-      (host || '').trim(),
-      Number(port || 587),
-      (username || '').trim(),
+      cleanHost,
+      cleanPort,
+      cleanUser,
       encryptedPass,
       encMode,
-      (fromAddress || `no-reply@${SERVER_DOMAIN}`).trim(),
+      cleanFrom,
       (fromName || 'MYBARBER').trim(),
-      new Date().toISOString()
+      now
     );
+
     logAudit(req.session!.uid, 'update_smtp', 'smtp_settings', '1');
-    res.json({ ok: true });
+    res.json({
+      ok: true,
+      smtp: {
+        host: cleanHost,
+        port: cleanPort,
+        username: cleanUser,
+        hasPassword: Boolean(encryptedPass),
+        encryption: encMode,
+        from_address: cleanFrom,
+        from_name: (fromName || 'MYBARBER').trim(),
+        updated_at: now,
+      },
+    });
   });
 
   router.put('/superadmin/email-templates/:code', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
@@ -2058,21 +2102,28 @@ export function createApiRouter() {
         }
       | undefined;
     if (!cfg || !cfg.host || !toEmail) {
-      res.status(400).json({ error: 'Configura primero el servidor SMTP y el destinatario de prueba.' });
+      res.status(400).json({ error: 'Guarda primero el servidor SMTP y escribe un correo destinatario de prueba.' });
       return;
     }
     try {
       const pass = decryptSecret(cfg.encrypted_password);
+      if (cfg.username && cfg.encrypted_password && !pass) {
+        res.status(400).json({ error: 'La contraseña SMTP guardada no pudo descifrarse. Vuelve a introducirla y pulsa Guardar.' });
+        return;
+      }
       const transporter = nodemailer.createTransport({
         host: cfg.host,
         port: cfg.port,
         secure: cfg.encryption === 'ssl' || cfg.port === 465,
         requireTLS: cfg.encryption === 'tls',
+        connectionTimeout: 10000,
+        greetingTimeout: 10000,
+        socketTimeout: 15000,
         auth: cfg.username ? { user: cfg.username, pass } : undefined,
       });
       await transporter.verify();
       await transporter.sendMail({
-        from: `"${cfg.from_name || 'MYBARBER'}" <${cfg.from_address || `no-reply@${SERVER_DOMAIN}`}>`,
+        from: `"${cfg.from_name || 'MYBARBER'}" <${cfg.from_address || cfg.username || `no-reply@${SERVER_DOMAIN}`}>`,
         to: toEmail.trim(),
         subject: `MYBARBER SMTP Verificado (${SERVER_DOMAIN})`,
         text: `Prueba de correo SMTP completada correctamente desde MYBARBER (${SERVER_DOMAIN}).`,

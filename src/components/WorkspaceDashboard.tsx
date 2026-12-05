@@ -116,6 +116,9 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
   const [smtpFromAddress, setSmtpFromAddress] = useState(`no-reply@${SERVER_DOMAIN}`);
   const [smtpFromName, setSmtpFromName] = useState('MYBARBER');
   const [smtpTestEmail, setSmtpTestEmail] = useState('');
+  const [smtpSaving, setSmtpSaving] = useState(false);
+  const [smtpTesting, setSmtpTesting] = useState(false);
+  const [smtpFeedback, setSmtpFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [selectedTplCode, setSelectedTplCode] = useState('booking_confirmed');
   const [tplSubject, setTplSubject] = useState('');
   const [tplBody, setTplBody] = useState('');
@@ -1123,15 +1126,32 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                       Las contraseñas se cifran en servidor con AES-256-GCM y nunca se devuelven en texto plano.
                     </p>
                   </div>
-                  {superData.smtp?.hasPassword && (
-                    <span className="text-xs font-medium text-[#15803D]">Contraseña SMTP guardada y cifrada</span>
-                  )}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSmtpHost('smtp.gmail.com');
+                        setSmtpPort('587');
+                        setSmtpEncryption('tls');
+                        if (smtpUser.trim()) {
+                          setSmtpFromAddress(smtpUser.trim());
+                        }
+                        setSmtpFeedback({ type: 'ok', text: 'Ajustes de Gmail aplicados (smtp.gmail.com · 587 · STARTTLS). Introduce tu correo Gmail, tu Contraseña de aplicación (16 letras) y pulsa Guardar.' });
+                      }}
+                      className="px-3 py-1.5 text-xs font-medium border border-[#D8D7D2] rounded-lg hover:border-[#121316] text-[#121316] cursor-pointer"
+                    >
+                      Rellenar datos Gmail
+                    </button>
+                    {superData.smtp?.hasPassword && (
+                      <span className="text-xs font-medium text-[#15803D]">Contraseña SMTP guardada y cifrada</span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Servidor SMTP</label>
-                    <input type="text" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.tuproveedor.com" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="text" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.gmail.com" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Puerto</label>
@@ -1139,7 +1159,17 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Cifrado</label>
-                    <select value={smtpEncryption} onChange={(e) => setSmtpEncryption(e.target.value)} className="w-full px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg">
+                    <select
+                      value={smtpEncryption}
+                      onChange={(e) => {
+                        const mode = e.target.value;
+                        setSmtpEncryption(mode);
+                        if (mode === 'tls') setSmtpPort('587');
+                        else if (mode === 'ssl') setSmtpPort('465');
+                        else setSmtpPort('25');
+                      }}
+                      className="w-full px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg"
+                    >
                       <option value="tls">STARTTLS (587)</option>
                       <option value="ssl">SSL / TLS (465)</option>
                       <option value="none">Sin cifrado (25)</option>
@@ -1147,15 +1177,15 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Usuario SMTP</label>
-                    <input type="text" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} placeholder="usuario@tuproveedor.com" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="text" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} placeholder="tu-correo@gmail.com" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#525866] mb-1">Contraseña SMTP</label>
-                    <input type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} placeholder={superData.smtp?.hasPassword ? '•••••••• (dejar vacío para mantener)' : 'Contraseña SMTP'} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <label className="block text-xs text-[#525866] mb-1">Contraseña SMTP (o App Password)</label>
+                    <input type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} placeholder={superData.smtp?.hasPassword ? '•••••••• (dejar vacío para mantener)' : 'Contraseña de aplicación (16 letras)'} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Remitente (From)</label>
-                    <input type="email" value={smtpFromAddress} onChange={(e) => setSmtpFromAddress(e.target.value)} placeholder={`no-reply@${SERVER_DOMAIN}`} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="email" value={smtpFromAddress} onChange={(e) => setSmtpFromAddress(e.target.value)} placeholder="tu-correo@gmail.com" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Nombre del remitente</label>
@@ -1163,49 +1193,81 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                   </div>
                 </div>
 
+                {smtpFeedback && (
+                  <div
+                    className={`p-3 rounded-lg text-xs font-medium border ${
+                      smtpFeedback.type === 'ok'
+                        ? 'bg-emerald-50 border-emerald-200 text-[#15803D]'
+                        : 'bg-red-50 border-red-200 text-[#DC2626]'
+                    }`}
+                  >
+                    {smtpFeedback.text}
+                  </div>
+                )}
+
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#F0EFEA]">
                   <button
                     type="button"
+                    disabled={smtpSaving}
                     onClick={async () => {
-                      await apiFetch('/superadmin/smtp', {
-                        method: 'PUT',
-                        body: JSON.stringify({
-                          host: smtpHost,
-                          port: Number(smtpPort),
-                          username: smtpUser,
-                          password: smtpPass || undefined,
-                          encryption: smtpEncryption,
-                          fromAddress: smtpFromAddress,
-                          fromName: smtpFromName,
-                        }),
-                      });
-                      setSmtpPass('');
-                      notifyOk('Configuración SMTP guardada cifrada en servidor.');
-                      loadWorkspaceData();
+                      setSmtpSaving(true);
+                      setSmtpFeedback(null);
+                      try {
+                        await apiFetch('/superadmin/smtp', {
+                          method: 'PUT',
+                          body: JSON.stringify({
+                            host: smtpHost,
+                            port: Number(smtpPort),
+                            username: smtpUser,
+                            password: smtpPass || undefined,
+                            encryption: smtpEncryption,
+                            fromAddress: smtpFromAddress,
+                            fromName: smtpFromName,
+                          }),
+                        });
+                        setSmtpPass('');
+                        setSmtpFeedback({ type: 'ok', text: 'Configuración SMTP guardada correctamente y cifrada en servidor.' });
+                        notifyOk('Configuración SMTP guardada cifrada en servidor.');
+                        await loadWorkspaceData();
+                      } catch (err) {
+                        const msg = (err as Error).message || 'No se pudo guardar la configuración SMTP.';
+                        setSmtpFeedback({ type: 'err', text: msg });
+                        setErrorMsg(msg);
+                      } finally {
+                        setSmtpSaving(false);
+                      }
                     }}
-                    className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                    className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer disabled:opacity-60"
                   >
-                    Guardar configuración SMTP
+                    {smtpSaving ? 'Guardando...' : 'Guardar configuración SMTP'}
                   </button>
 
                   <div className="flex flex-wrap items-center gap-2">
                     <input type="email" value={smtpTestEmail} onChange={(e) => setSmtpTestEmail(e.target.value)} placeholder="correo-prueba@ejemplo.es" className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg" />
                     <button
                       type="button"
+                      disabled={smtpTesting}
                       onClick={async () => {
+                        setSmtpTesting(true);
+                        setSmtpFeedback(null);
                         try {
                           const r = await apiFetch<{ message: string }>('/superadmin/smtp/test', {
                             method: 'POST',
                             body: JSON.stringify({ toEmail: smtpTestEmail }),
                           });
+                          setSmtpFeedback({ type: 'ok', text: r.message });
                           notifyOk(r.message);
                         } catch (err) {
-                          setErrorMsg((err as Error).message);
+                          const msg = (err as Error).message;
+                          setSmtpFeedback({ type: 'err', text: msg });
+                          setErrorMsg(msg);
+                        } finally {
+                          setSmtpTesting(false);
                         }
                       }}
-                      className="px-4 py-2 border border-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
+                      className="px-4 py-2 border border-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white transition-colors cursor-pointer disabled:opacity-60"
                     >
-                      Enviar correo de prueba
+                      {smtpTesting ? 'Enviando...' : 'Enviar correo de prueba'}
                     </button>
                   </div>
                 </div>
@@ -1250,12 +1312,16 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiFetch(`/superadmin/email-templates/${selectedTplCode}`, {
-                        method: 'PUT',
-                        body: JSON.stringify({ subject: tplSubject, body: tplBody }),
-                      });
-                      notifyOk('Plantilla de correo actualizada.');
-                      loadWorkspaceData();
+                      try {
+                        await apiFetch(`/superadmin/email-templates/${selectedTplCode}`, {
+                          method: 'PUT',
+                          body: JSON.stringify({ subject: tplSubject, body: tplBody }),
+                        });
+                        notifyOk('Plantilla de correo actualizada.');
+                        loadWorkspaceData();
+                      } catch (err) {
+                        setErrorMsg((err as Error).message);
+                      }
                     }}
                     className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
                   >

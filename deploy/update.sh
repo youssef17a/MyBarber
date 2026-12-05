@@ -12,7 +12,7 @@ cd "$INSTALL_DIR"
 PREV_COMMIT=$(git rev-parse HEAD 2>/dev/null || echo "")
 
 if git pull --ff-only; then
-  npm ci --omit=dev
+  (npm ci || npm install)
   npm run build
   systemctl restart mybarber.service
   if "$INSTALL_DIR/deploy/healthcheck.sh"; then
@@ -20,7 +20,7 @@ if git pull --ff-only; then
   else
     echo "[MYBARBER UPDATE] Healthcheck fallido. Revirtiendo..." >&2
     [[ -n "$PREV_COMMIT" ]] && git reset --hard "$PREV_COMMIT"
-    npm ci --omit=dev && npm run build
+    (npm ci || npm install) && npm run build
     systemctl restart mybarber.service
     exit 1
   fi

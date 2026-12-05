@@ -223,7 +223,8 @@ fi
 
 # 9. Dependencias y compilación de la aplicación
 log_msg INFO "Instalando dependencias de aplicación y compilando..."
-run_cmd "cd '$INSTALL_DIR' && npm ci --omit=dev && npm run build"
+run_cmd "cd '$INSTALL_DIR' && (npm ci || npm install) && npm run build"
+run_cmd "chown -R mybarber:mybarber '$INSTALL_DIR'"
 
 # 10. Servicio systemd + Nginx + UFW + HTTPS
 if ! $DRY_RUN; then
@@ -237,7 +238,7 @@ Type=simple
 User=mybarber
 WorkingDirectory=$INSTALL_DIR
 EnvironmentFile=$ENV_FILE
-ExecStart=/usr/bin/npx tsx server.ts
+ExecStart=$INSTALL_DIR/node_modules/.bin/tsx server.ts
 Restart=always
 RestartSec=5
 StandardOutput=append:/var/log/mybarber-app.log

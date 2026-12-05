@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { AuthUser, BookingRow, PortfolioItem, PromotionItem, ServiceItem } from '../types';
 import { apiFetch, formatEur, safeImageUrl, SERVER_DOMAIN, setAuthToken } from '../lib/api';
+import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
 
 interface WorkspaceDashboardProps {
   user: AuthUser;
@@ -62,23 +63,7 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
   const [homeFeeEur, setHomeFeeEur] = useState('10');
 
   // Shop Admin state
-  const [shopData, setShopData] = useState<{
-    shop: Record<string, unknown>;
-    branches: Array<Record<string, unknown>>;
-    seats: Array<Record<string, unknown>>;
-    services: ServiceItem[];
-    promotions: PromotionItem[];
-    plans: Array<Record<string, unknown>>;
-    financials: { gross_cents: number; net_cents: number; total_bookings: number; completed_bookings: number };
-  } | null>(null);
-  const [branchName, setBranchName] = useState('');
-  const [branchAddr, setBranchAddr] = useState('');
-  const [branchCity, setBranchCity] = useState('Madrid');
-  const [seatCode, setSeatCode] = useState('');
-  const [seatName, setSeatName] = useState('');
-  const [promoTitle, setPromoTitle] = useState('');
-  const [promoDiscount, setPromoDiscount] = useState('15');
-  const [promoCode, setPromoCode] = useState('');
+  const [shopData, setShopData] = useState<ShopOverviewData | null>(null);
 
   // Superadmin state
   const [superData, setSuperData] = useState<{
@@ -296,66 +281,6 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
     }
   };
 
-  const createBranch = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/shop/branches', {
-        method: 'POST',
-        body: JSON.stringify({ name: branchName, addressLine: branchAddr, city: branchCity }),
-      });
-      setBranchName('');
-      setBranchAddr('');
-      notifyOk('Sucursal añadida correctamente.');
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const createSeat = async (e: FormEvent) => {
-    e.preventDefault();
-    const firstBranch = shopData?.branches[0];
-    if (!firstBranch) return;
-    try {
-      await apiFetch('/shop/seats', {
-        method: 'POST',
-        body: JSON.stringify({ branchId: firstBranch.id, code: seatCode, name: seatName }),
-      });
-      setSeatCode('');
-      setSeatName('');
-      notifyOk('Sillón añadido a la sucursal.');
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const createPromo = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/shop/promotions', {
-        method: 'POST',
-        body: JSON.stringify({ title: promoTitle, discountPercent: Number(promoDiscount), couponCode: promoCode }),
-      });
-      setPromoTitle('');
-      setPromoCode('');
-      notifyOk('Promoción activada.');
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const changePlan = async (planCode: string) => {
-    try {
-      await apiFetch('/shop/subscription/change', { method: 'POST', body: JSON.stringify({ planCode }) });
-      notifyOk(`Suscripción actualizada a plan ${planCode.toUpperCase()}.`);
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
   const impersonateUser = async (targetUserId: string) => {
     const reason = impersonateReason.trim() || 'Revisión técnica solicitada por titular de cuenta';
     try {
@@ -382,10 +307,11 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
         ]
       : user.role === 'barbershop_admin'
       ? [
-          { id: 'shop_overview', label: 'Resumen y Agenda', icon: Calendar },
-          { id: 'shop_infra', label: 'Sucursales y Sillones', icon: Store },
+          { id: 'shop_overview', label: 'Agenda y Calendario', icon: Calendar },
+          { id: 'shop_team', label: 'Equipo y Peluqueros', icon: Users },
+          { id: 'shop_infra', label: 'Mi Barbería y Sedes', icon: Store },
           { id: 'shop_catalog', label: 'Servicios y Cupones', icon: Scissors },
-          { id: 'shop_billing', label: 'Suscripción Stripe', icon: CreditCard },
+          { id: 'shop_billing', label: 'Suscripción y Pagos', icon: CreditCard },
         ]
       : user.role === 'barber' || user.role === 'independent_pro'
       ? [
@@ -755,134 +681,16 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
           )}
 
           {/* BARBERSHOP ADMIN SECTIONS */}
-          {section === 'shop_overview' && shopData && (
-            <div className="space-y-6">
-              <div className="grid sm:grid-cols-4 gap-4">
-                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                  <p className="text-xs text-[#525866]">Plan activo</p>
-                  <p className="font-display text-xl font-bold text-[#9A6B2F] mt-1">{String(shopData.shop.plan_code).toUpperCase()}</p>
-                </div>
-                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                  <p className="text-xs text-[#525866]">Volumen reservas</p>
-                  <p className="font-mono-num text-xl font-bold text-[#121316] mt-1">{formatEur(shopData.financials.gross_cents)}</p>
-                </div>
-                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                  <p className="text-xs text-[#525866]">Sedes / Sillones</p>
-                  <p className="font-mono-num text-xl font-bold text-[#121316] mt-1">{shopData.branches.length} / {shopData.seats.length}</p>
-                </div>
-                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                  <p className="text-xs text-[#525866]">Citas totales</p>
-                  <p className="font-mono-num text-xl font-bold text-[#121316] mt-1">{shopData.financials.total_bookings}</p>
-                </div>
-              </div>
-
-              <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E6E5E1]"><h2 className="font-display font-semibold text-[#121316]">Reservas del Establecimiento</h2></div>
-                <div className="divide-y divide-[#F0EFEA]">
-                  {bookings.length === 0 ? (
-                    <p className="p-6 text-sm text-[#525866]">Sin reservas todavía.</p>
-                  ) : (
-                    bookings.map((b) => (
-                      <div key={b.id} className="p-4 flex items-center justify-between gap-3 text-xs">
-                        <div>
-                          <p className="font-semibold text-[#121316]">{b.booking_code} · {b.client_name} · {b.service_name}</p>
-                          <p className="text-[#525866] font-mono-num">{new Date(b.starts_at).toLocaleString('es-ES')} · {b.seat_name || 'Sin sillón'}</p>
-                        </div>
-                        <span className="font-mono-num font-semibold text-[#121316]">{formatEur(b.total_cents)} ({b.status})</span>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {section === 'shop_infra' && shopData && (
-            <div className="grid md:grid-cols-2 gap-6">
-              <form onSubmit={createBranch} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
-                <h2 className="font-display font-semibold text-[#121316]">Añadir Sucursal</h2>
-                <input type="text" required value={branchName} onChange={(e) => setBranchName(e.target.value)} placeholder="Nombre sede (ej. Sede Retiro)" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                <input type="text" required value={branchAddr} onChange={(e) => setBranchAddr(e.target.value)} placeholder="Dirección completa" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                <input type="text" required value={branchCity} onChange={(e) => setBranchCity(e.target.value)} placeholder="Ciudad" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Crear sucursal</button>
-              </form>
-
-              <form onSubmit={createSeat} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
-                <h2 className="font-display font-semibold text-[#121316]">Añadir Sillón / Puesto de Trabajo</h2>
-                <input type="text" required value={seatCode} onChange={(e) => setSeatCode(e.target.value)} placeholder="Código (ej. SILLON-03)" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                <input type="text" required value={seatName} onChange={(e) => setSeatName(e.target.value)} placeholder="Nombre descriptivo" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Añadir sillón</button>
-              </form>
-            </div>
-          )}
-
-          {section === 'shop_catalog' && shopData && (
-            <div className="grid md:grid-cols-2 gap-6">
-              <form onSubmit={createPromo} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
-                <h2 className="font-display font-semibold text-[#121316]">Crear Promoción o Cupón</h2>
-                <input type="text" required value={promoTitle} onChange={(e) => setPromoTitle(e.target.value)} placeholder="Título de la promoción" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                <div className="grid grid-cols-2 gap-3">
-                  <input type="number" required min={5} max={80} value={promoDiscount} onChange={(e) => setPromoDiscount(e.target.value)} placeholder="% dto" className="px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                  <input type="text" required value={promoCode} onChange={(e) => setPromoCode(e.target.value.toUpperCase())} placeholder="Código (ej. OTONO20)" className="px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
-                </div>
-                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Activar cupón</button>
-              </form>
-
-              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-2">
-                <h2 className="font-display font-semibold text-[#121316]">Servicios Activos ({shopData.services.length})</h2>
-                {shopData.services.map((s) => (
-                  <div key={s.id} className="flex justify-between text-xs py-1.5 border-b border-[#F0EFEA]">
-                    <span>{s.name} ({s.duration_minutes}m)</span>
-                    <span className="font-mono-num font-semibold">{formatEur(s.price_cents)}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {section === 'shop_billing' && shopData && (
-            <div className="space-y-6">
-              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex items-center justify-between gap-4">
-                <div>
-                  <h2 className="font-display font-semibold text-[#121316]">Stripe Connect (Pagos Marketplace)</h2>
-                  <p className="text-xs text-[#525866]">Recibe liquidaciones automáticas de reservas online en tu cuenta bancaria.</p>
-                </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    const r = await apiFetch<{ message: string }>('/shop/stripe-connect', { method: 'POST' });
-                    notifyOk(r.message);
-                    loadWorkspaceData();
-                  }}
-                  className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
-                >
-                  {shopData.shop.stripe_connected ? 'Cuenta Stripe conectada' : 'Conectar Stripe'}
-                </button>
-              </div>
-
-              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                {shopData.plans.map((p) => {
-                  const isCurrent = shopData.shop.plan_code === p.code;
-                  return (
-                    <div key={String(p.id)} className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex flex-col justify-between space-y-4">
-                      <div>
-                        <p className="font-display font-bold text-[#9A6B2F]">{String(p.name)}</p>
-                        <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(Number(p.monthly_price_cents))}</p>
-                        <p className="text-xs text-[#525866] mt-1">Hasta {String(p.max_branches)} sedes · {String(p.max_professionals)} pros</p>
-                      </div>
-                      <button
-                        type="button"
-                        disabled={isCurrent}
-                        onClick={() => changePlan(String(p.code))}
-                        className="w-full py-2 text-xs font-medium rounded-lg bg-[#121316] text-white disabled:opacity-40 cursor-pointer"
-                      >
-                        {isCurrent ? 'Plan actual' : 'Cambiar a este plan'}
-                      </button>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
+          {section.startsWith('shop_') && shopData && (
+            <ShopBossWorkspace
+              section={section}
+              bookings={bookings}
+              shopData={shopData}
+              onReload={loadWorkspaceData}
+              notifyOk={notifyOk}
+              setErrorMsg={setErrorMsg}
+              updateBookingStatus={updateBookingStatus}
+            />
           )}
 
           {/* SUPERADMIN SECTIONS */}

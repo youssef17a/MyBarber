@@ -10,8 +10,9 @@ export const PORT = Number(process.env.PORT || 3000);
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
 export const PORTFOLIO_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'portfolio');
+export const PROFILE_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'profiles');
 
-for (const dir of [DATA_DIR, UPLOADS_DIR, PORTFOLIO_UPLOADS_DIR]) {
+for (const dir of [DATA_DIR, UPLOADS_DIR, PORTFOLIO_UPLOADS_DIR, PROFILE_UPLOADS_DIR]) {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }

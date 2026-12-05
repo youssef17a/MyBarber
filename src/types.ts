@@ -25,6 +25,7 @@ export interface ServiceItem {
   modality: 'shop' | 'home' | 'both';
   requires_deposit: number;
   deposit_percent: number;
+  is_active?: number;
 }
 
 export interface BarbershopCard {
@@ -115,10 +116,12 @@ export interface BookingRow {
   client_phone: string;
   barbershop_id: string | null;
   barbershop_name: string | null;
+  branch_id?: string | null;
   branch_name: string | null;
   professional_id: string;
   professional_name: string;
   professional_slug: string;
+  seat_id?: string | null;
   seat_name: string | null;
   service_id: string;
   service_name: string;

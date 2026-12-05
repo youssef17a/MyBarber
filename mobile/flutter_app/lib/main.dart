@@ -64,7 +64,7 @@ class _MarketplaceHomeScreenState extends State<MarketplaceHomeScreen> {
       }
     } catch (e) {
       setState(() {
-        _error = 'No se pudo conectar con ${ApiConfig.serverDomain}: $e';
+        _error = 'No se pudo conectar con el servidor: $e';
         _loading = false;
       });
     }
@@ -73,7 +73,7 @@ class _MarketplaceHomeScreenState extends State<MarketplaceHomeScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('MYBARBER · ${ApiConfig.serverDomain}')),
+      appBar: AppBar(title: const Text('MYBARBER')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : _error != null

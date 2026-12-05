@@ -8,6 +8,7 @@ import { db } from './db.ts';
 import {
   SERVER_DOMAIN,
   PORTFOLIO_UPLOADS_DIR,
+  PROFILE_UPLOADS_DIR,
   hashPassword,
   verifyPassword,
   signSessionToken,
@@ -1589,9 +1590,21 @@ export function createApiRouter() {
     const services = db.prepare('SELECT * FROM services WHERE barbershop_id = ?').all(shopId);
     const employees = db
       .prepare(
-        `SELECT e.*, p.display_name, p.slug, p.avatar_url, p.rating_avg, p.completed_services_count
-         FROM employees e JOIN professionals p ON p.id = e.professional_id
-         WHERE e.barbershop_id = ?`
+        `SELECT e.*, p.display_name, p.slug, p.avatar_url, p.bio, p.years_experience,
+                p.specialties_json, p.rating_avg, p.completed_services_count, u.email as user_email, u.phone as user_phone
+         FROM employees e
+         JOIN professionals p ON p.id = e.professional_id
+         LEFT JOIN users u ON u.id = p.user_id
+         WHERE e.barbershop_id = ?
+         ORDER BY p.display_name ASC`
+      )
+      .all(shopId) as Array<Record<string, unknown>>;
+    const employeeSchedules = db
+      .prepare(
+        `SELECT s.* FROM schedules s
+         JOIN employees e ON e.professional_id = s.professional_id
+         WHERE e.barbershop_id = ?
+         ORDER BY s.weekday ASC`
       )
       .all(shopId);
     const promotions = db.prepare('SELECT * FROM promotions WHERE barbershop_id = ?').all(shopId);
@@ -1606,8 +1619,88 @@ export function createApiRouter() {
       )
       .get(shopId);
 
-    res.json({ shop, branches, seats, services, employees, promotions, plans, financials });
+    res.json({ shop, branches, seats, services, employees, employeeSchedules, promotions, plans, financials });
   });
+
+  router.patch('/shop/profile', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const { name, description, phone, email, instagram } = req.body as {
+      name?: string;
+      description?: string;
+      phone?: string;
+      email?: string;
+      instagram?: string;
+    };
+    if (name !== undefined && !name.trim()) {
+      res.status(400).json({ error: 'El nombre de la barbería no puede estar vacío.' });
+      return;
+    }
+    db.prepare(
+      `UPDATE barbershops SET
+        name = COALESCE(?, name),
+        description = COALESCE(?, description),
+        phone = COALESCE(?, phone),
+        email = COALESCE(?, email),
+        instagram = COALESCE(?, instagram)
+       WHERE id = ?`
+    ).run(
+      name ? name.trim() : null,
+      description !== undefined ? description.trim() : null,
+      phone !== undefined ? phone.trim() : null,
+      email !== undefined ? email.trim() : null,
+      instagram !== undefined ? instagram.trim() : null,
+      shop.id
+    );
+    logAudit(req.session!.uid, 'update_shop_profile', 'barbershop', shop.id);
+    res.json({ ok: true });
+  });
+
+  router.post(
+    '/shop/media',
+    requireAuth,
+    requireRoles('barbershop_admin'),
+    upload.single('file'),
+    (req: AuthRequest, res) => {
+      const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+        | { id: string }
+        | undefined;
+      if (!shop) {
+        res.status(404).json({ error: 'Barbería no encontrada.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Selecciona una imagen JPG, PNG o WebP.' });
+        return;
+      }
+      const detected = detectRealMediaMime(req.file.buffer);
+      if (!detected || detected.mediaType !== 'image') {
+        res.status(400).json({ error: 'Solo se permiten imágenes reales JPG, PNG o WebP.' });
+        return;
+      }
+      const kind = String((req.body as { kind?: string }).kind || 'logo') === 'cover' ? 'cover' : 'logo';
+      const filename = `shop_${kind}_${crypto.randomUUID()}.${detected.ext}`;
+      const absTarget = path.resolve(PROFILE_UPLOADS_DIR, path.basename(filename));
+      if (!absTarget.startsWith(PROFILE_UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Ruta de archivo inválida.' });
+        return;
+      }
+      fs.writeFileSync(absTarget, req.file.buffer);
+      const url = `/uploads/profiles/${filename}`;
+      if (kind === 'cover') {
+        db.prepare('UPDATE barbershops SET cover_url = ? WHERE id = ?').run(url, shop.id);
+      } else {
+        db.prepare('UPDATE barbershops SET logo_url = ? WHERE id = ?').run(url, shop.id);
+      }
+      logAudit(req.session!.uid, `upload_shop_${kind}`, 'barbershop', shop.id);
+      res.status(201).json({ ok: true, kind, url });
+    }
+  );
 
   router.post('/shop/branches', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
     const shop = db.prepare('SELECT id, plan_code FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
@@ -1645,6 +1738,49 @@ export function createApiRouter() {
     res.status(201).json({ id });
   });
 
+  router.patch('/shop/branches/:id', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const branch = db.prepare('SELECT id FROM branches WHERE id = ? AND barbershop_id = ?').get(req.params.id, shop.id);
+    if (!branch) {
+      res.status(404).json({ error: 'Sucursal no encontrada.' });
+      return;
+    }
+    const { name, addressLine, city, postalCode, phone, openingHours } = req.body as {
+      name?: string;
+      addressLine?: string;
+      city?: string;
+      postalCode?: string;
+      phone?: string;
+      openingHours?: Record<string, string>;
+    };
+    db.prepare(
+      `UPDATE branches SET
+        name = COALESCE(?, name),
+        address_line = COALESCE(?, address_line),
+        city = COALESCE(?, city),
+        postal_code = COALESCE(?, postal_code),
+        phone = COALESCE(?, phone),
+        opening_hours_json = COALESCE(?, opening_hours_json)
+       WHERE id = ? AND barbershop_id = ?`
+    ).run(
+      name ? name.trim() : null,
+      addressLine ? addressLine.trim() : null,
+      city ? city.trim() : null,
+      postalCode !== undefined ? postalCode.trim() : null,
+      phone !== undefined ? phone.trim() : null,
+      openingHours ? JSON.stringify(openingHours) : null,
+      req.params.id,
+      shop.id
+    );
+    res.json({ ok: true });
+  });
+
   router.post('/shop/seats', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
     const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
       | { id: string }
@@ -1659,15 +1795,372 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Sucursal inválida o faltan datos del sillón.' });
       return;
     }
+    const shopPros = db
+      .prepare("SELECT professional_id FROM employees WHERE barbershop_id = ? AND status = 'active'")
+      .all(shop.id) as Array<{ professional_id: string }>;
     const id = `seat_${crypto.randomUUID()}`;
-    db.prepare(`INSERT INTO seats (id, barbershop_id, branch_id, code, name, status) VALUES (?, ?, ?, ?, ?, 'active')`).run(
-      id,
-      shop.id,
-      branchId!,
-      code.trim().toUpperCase(),
-      name.trim()
-    );
+    db.prepare(
+      `INSERT INTO seats (id, barbershop_id, branch_id, code, name, status, allowed_professional_ids_json)
+       VALUES (?, ?, ?, ?, ?, 'active', ?)`
+    ).run(id, shop.id, branchId!, code.trim().toUpperCase(), name.trim(), JSON.stringify(shopPros.map((p) => p.professional_id)));
     res.status(201).json({ id });
+  });
+
+  router.patch('/shop/seats/:id', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const { status, name } = req.body as { status?: string; name?: string };
+    const validStatus = status && ['active', 'maintenance', 'inactive'].includes(status) ? status : null;
+    db.prepare(
+      `UPDATE seats SET status = COALESCE(?, status), name = COALESCE(?, name) WHERE id = ? AND barbershop_id = ?`
+    ).run(validStatus, name ? name.trim() : null, req.params.id, shop.id);
+    res.json({ ok: true });
+  });
+
+  router.post('/shop/employees', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id, plan_code FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string; plan_code: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const plan = db.prepare('SELECT max_professionals FROM subscription_plans WHERE code = ?').get(shop.plan_code) as
+      | { max_professionals: number }
+      | undefined;
+    const empCount = (
+      db.prepare("SELECT COUNT(*) as c FROM employees WHERE barbershop_id = ? AND status = 'active'").get(shop.id) as { c: number }
+    ).c;
+    if (plan && empCount >= plan.max_professionals) {
+      res.status(403).json({
+        error: `Tu plan ${shop.plan_code.toUpperCase()} permite máximo ${plan.max_professionals} peluquero(s). Actualiza tu plan en Suscripción.`,
+      });
+      return;
+    }
+
+    const { displayName, roleTitle, branchId, email, phone, bio, yearsExperience, specialties, password } = req.body as {
+      displayName?: string;
+      roleTitle?: string;
+      branchId?: string;
+      email?: string;
+      phone?: string;
+      bio?: string;
+      yearsExperience?: number;
+      specialties?: string[] | string;
+      password?: string;
+    };
+
+    if (!displayName || !displayName.trim()) {
+      res.status(400).json({ error: 'El nombre del peluquero es obligatorio.' });
+      return;
+    }
+
+    const targetBranch =
+      (branchId &&
+        (db.prepare('SELECT id, city FROM branches WHERE id = ? AND barbershop_id = ?').get(branchId, shop.id) as
+          | { id: string; city: string }
+          | undefined)) ||
+      (db.prepare('SELECT id, city FROM branches WHERE barbershop_id = ? ORDER BY is_primary DESC LIMIT 1').get(shop.id) as
+        | { id: string; city: string }
+        | undefined);
+
+    if (!targetBranch) {
+      res.status(400).json({ error: 'Crea primero una sucursal antes de añadir peluqueros.' });
+      return;
+    }
+
+    const cleanName = displayName.trim();
+    const specList = Array.isArray(specialties)
+      ? specialties.map((x) => x.trim()).filter(Boolean)
+      : typeof specialties === 'string' && specialties.trim()
+      ? specialties.split(',').map((x) => x.trim()).filter(Boolean)
+      : ['Degradados', 'Barba'];
+
+    const slugBase = cleanName
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const cleanEmail =
+      email && email.trim()
+        ? email.trim().toLowerCase()
+        : `${slugBase || 'barbero'}.${crypto.randomBytes(2).toString('hex')}@equipo.mybarber.local`;
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const existingUser = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail) as { id: string } | undefined;
+      let userId = existingUser?.id;
+      if (!userId) {
+        userId = `usr_${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        const passToHash = password && password.length >= 6 ? password : crypto.randomBytes(24).toString('hex');
+        db.prepare(
+          `INSERT INTO users (id, email, password_hash, full_name, phone, role, default_city, gdpr_consent_at, created_at)
+           VALUES (?, ?, ?, ?, ?, 'barber', ?, ?, ?)`
+        ).run(userId, cleanEmail, hashPassword(passToHash), cleanName, (phone || '').trim(), targetBranch.city, now, now);
+      }
+
+      let proRow = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(userId) as { id: string } | undefined;
+      let proId = proRow?.id;
+      if (!proId) {
+        proId = `pro_${crypto.randomUUID()}`;
+        const slug = `${slugBase || 'barbero'}-${crypto.randomBytes(2).toString('hex')}`;
+        db.prepare(
+          `INSERT INTO professionals (id, user_id, slug, display_name, bio, years_experience, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, '["Español"]', 'shop', 0, 1, 0, ?, ?)`
+        ).run(
+          proId,
+          userId,
+          slug,
+          cleanName,
+          (bio || `Especialista en ${specList.join(', ')}.`).trim(),
+          Number(yearsExperience || 3),
+          JSON.stringify(specList),
+          targetBranch.city,
+          new Date().toISOString()
+        );
+        for (let d = 1; d <= 6; d++) {
+          db.prepare(
+            `INSERT INTO schedules (id, professional_id, branch_id, weekday, start_time, end_time, break_start, break_end)
+             VALUES (?, ?, ?, ?, '09:30', '20:30', '14:00', '15:00')`
+          ).run(`sch_${crypto.randomUUID()}`, proId, targetBranch.id, d);
+        }
+      }
+
+      const alreadyEmp = db
+        .prepare('SELECT id FROM employees WHERE branch_id = ? AND professional_id = ?')
+        .get(targetBranch.id, proId);
+      if (alreadyEmp) {
+        db.exec('ROLLBACK');
+        res.status(409).json({ error: 'Ese peluquero ya está dado de alta en esa sucursal.' });
+        return;
+      }
+
+      const empId = `emp_${crypto.randomUUID()}`;
+      db.prepare(
+        `INSERT INTO employees (id, barbershop_id, branch_id, professional_id, role_title, can_accept_bookings, can_publish_shop_gallery, status)
+         VALUES (?, ?, ?, ?, ?, 1, 1, 'active')`
+      ).run(empId, shop.id, targetBranch.id, proId, (roleTitle || 'Barbero').trim());
+
+      // Allow the new barber in branch seats
+      const branchSeats = db
+        .prepare('SELECT id, allowed_professional_ids_json FROM seats WHERE branch_id = ? AND barbershop_id = ?')
+        .all(targetBranch.id, shop.id) as Array<{ id: string; allowed_professional_ids_json: string }>;
+      for (const st of branchSeats) {
+        const list = JSON.parse(st.allowed_professional_ids_json || '[]') as string[];
+        if (!list.includes(proId)) {
+          list.push(proId);
+          db.prepare('UPDATE seats SET allowed_professional_ids_json = ? WHERE id = ?').run(JSON.stringify(list), st.id);
+        }
+      }
+
+      logAudit(req.session!.uid, 'add_shop_employee', 'employee', empId, cleanName, { barbershopId: shop.id });
+      db.exec('COMMIT');
+      res.status(201).json({ id: empId, professionalId: proId });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo agregar al peluquero: ${(err as Error).message}` });
+    }
+  });
+
+  router.patch('/shop/employees/:id', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const emp = db
+      .prepare('SELECT id, professional_id FROM employees WHERE id = ? AND barbershop_id = ?')
+      .get(req.params.id, shop.id) as { id: string; professional_id: string } | undefined;
+    if (!emp) {
+      res.status(404).json({ error: 'Peluquero no encontrado en tu barbería.' });
+      return;
+    }
+
+    const { displayName, roleTitle, bio, yearsExperience, specialties, branchId, canAcceptBookings, status } = req.body as {
+      displayName?: string;
+      roleTitle?: string;
+      bio?: string;
+      yearsExperience?: number;
+      specialties?: string[] | string;
+      branchId?: string;
+      canAcceptBookings?: boolean;
+      status?: string;
+    };
+
+    const specJson = Array.isArray(specialties)
+      ? JSON.stringify(specialties)
+      : typeof specialties === 'string'
+      ? JSON.stringify(specialties.split(',').map((s) => s.trim()).filter(Boolean))
+      : null;
+
+    db.prepare(
+      `UPDATE employees SET
+        role_title = COALESCE(?, role_title),
+        branch_id = COALESCE(?, branch_id),
+        can_accept_bookings = COALESCE(?, can_accept_bookings),
+        status = COALESCE(?, status)
+       WHERE id = ? AND barbershop_id = ?`
+    ).run(
+      roleTitle ? roleTitle.trim() : null,
+      branchId || null,
+      typeof canAcceptBookings === 'boolean' ? (canAcceptBookings ? 1 : 0) : null,
+      status && ['active', 'inactive'].includes(status) ? status : null,
+      emp.id,
+      shop.id
+    );
+
+    db.prepare(
+      `UPDATE professionals SET
+        display_name = COALESCE(?, display_name),
+        bio = COALESCE(?, bio),
+        years_experience = COALESCE(?, years_experience),
+        specialties_json = COALESCE(?, specialties_json)
+       WHERE id = ?`
+    ).run(
+      displayName ? displayName.trim() : null,
+      bio !== undefined ? bio.trim() : null,
+      yearsExperience !== undefined ? Number(yearsExperience) : null,
+      specJson,
+      emp.professional_id
+    );
+
+    res.json({ ok: true });
+  });
+
+  router.put('/shop/employees/:id/schedules', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const emp = db
+      .prepare('SELECT id, professional_id, branch_id FROM employees WHERE id = ? AND barbershop_id = ?')
+      .get(req.params.id, shop.id) as { id: string; professional_id: string; branch_id: string } | undefined;
+    if (!emp) {
+      res.status(404).json({ error: 'Peluquero no encontrado en tu barbería.' });
+      return;
+    }
+
+    const { days } = req.body as {
+      days?: Array<{
+        weekday: number;
+        enabled: boolean;
+        start_time: string;
+        end_time: string;
+        break_start?: string | null;
+        break_end?: string | null;
+      }>;
+    };
+    if (!Array.isArray(days)) {
+      res.status(400).json({ error: 'Formato de horario inválido.' });
+      return;
+    }
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare('DELETE FROM schedules WHERE professional_id = ?').run(emp.professional_id);
+      const ins = db.prepare(
+        `INSERT INTO schedules (id, professional_id, branch_id, weekday, start_time, end_time, break_start, break_end)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const d of days) {
+        if (!d.enabled || d.weekday < 0 || d.weekday > 6) continue;
+        ins.run(
+          `sch_${crypto.randomUUID()}`,
+          emp.professional_id,
+          emp.branch_id,
+          d.weekday,
+          d.start_time || '09:30',
+          d.end_time || '20:30',
+          d.break_start || null,
+          d.break_end || null
+        );
+      }
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `Error al guardar horario: ${(err as Error).message}` });
+    }
+  });
+
+  router.post(
+    '/shop/employees/:id/avatar',
+    requireAuth,
+    requireRoles('barbershop_admin'),
+    upload.single('file'),
+    (req: AuthRequest, res) => {
+      const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+        | { id: string }
+        | undefined;
+      if (!shop) {
+        res.status(404).json({ error: 'Barbería no encontrada.' });
+        return;
+      }
+      const emp = db
+        .prepare('SELECT id, professional_id FROM employees WHERE id = ? AND barbershop_id = ?')
+        .get(req.params.id, shop.id) as { id: string; professional_id: string } | undefined;
+      if (!emp) {
+        res.status(404).json({ error: 'Peluquero no encontrado en tu barbería.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Selecciona una imagen JPG, PNG o WebP.' });
+        return;
+      }
+      const detected = detectRealMediaMime(req.file.buffer);
+      if (!detected || detected.mediaType !== 'image') {
+        res.status(400).json({ error: 'Solo se permiten imágenes reales JPG, PNG o WebP.' });
+        return;
+      }
+      const filename = `barber_${crypto.randomUUID()}.${detected.ext}`;
+      const absTarget = path.resolve(PROFILE_UPLOADS_DIR, path.basename(filename));
+      if (!absTarget.startsWith(PROFILE_UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Ruta inválida.' });
+        return;
+      }
+      fs.writeFileSync(absTarget, req.file.buffer);
+      const url = `/uploads/profiles/${filename}`;
+      db.prepare('UPDATE professionals SET avatar_url = ? WHERE id = ?').run(url, emp.professional_id);
+      const pro = db.prepare('SELECT user_id FROM professionals WHERE id = ?').get(emp.professional_id) as
+        | { user_id: string }
+        | undefined;
+      if (pro) {
+        db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(url, pro.user_id);
+      }
+      res.status(201).json({ ok: true, avatarUrl: url });
+    }
+  );
+
+  router.delete('/shop/employees/:id', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const emp = db
+      .prepare('SELECT id, professional_id FROM employees WHERE id = ? AND barbershop_id = ?')
+      .get(req.params.id, shop.id) as { id: string; professional_id: string } | undefined;
+    if (!emp) {
+      res.status(404).json({ error: 'Peluquero no encontrado en tu barbería.' });
+      return;
+    }
+    db.prepare('DELETE FROM employees WHERE id = ? AND barbershop_id = ?').run(emp.id, shop.id);
+    logAudit(req.session!.uid, 'remove_shop_employee', 'employee', emp.id);
+    res.json({ ok: true });
   });
 
   router.post('/shop/services', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
@@ -1695,6 +2188,196 @@ export function createApiRouter() {
        VALUES (?, ?, ?, ?, ?, ?, ?, 'shop')`
     ).run(id, shop.id, category || 'Degradados', name.trim(), description || '', Number(durationMinutes), Number(priceCents));
     res.status(201).json({ id });
+  });
+
+  router.patch('/shop/services/:id', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const { name, category, durationMinutes, priceCents, isActive } = req.body as {
+      name?: string;
+      category?: string;
+      durationMinutes?: number;
+      priceCents?: number;
+      isActive?: boolean;
+    };
+    db.prepare(
+      `UPDATE services SET
+        name = COALESCE(?, name),
+        category = COALESCE(?, category),
+        duration_minutes = COALESCE(?, duration_minutes),
+        price_cents = COALESCE(?, price_cents),
+        is_active = COALESCE(?, is_active)
+       WHERE id = ? AND barbershop_id = ?`
+    ).run(
+      name ? name.trim() : null,
+      category || null,
+      durationMinutes !== undefined ? Number(durationMinutes) : null,
+      priceCents !== undefined ? Number(priceCents) : null,
+      typeof isActive === 'boolean' ? (isActive ? 1 : 0) : null,
+      req.params.id,
+      shop.id
+    );
+    res.json({ ok: true });
+  });
+
+  router.delete('/shop/services/:id', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const hasBookings = db
+      .prepare('SELECT id FROM bookings WHERE service_id = ? LIMIT 1')
+      .get(req.params.id);
+    if (hasBookings) {
+      db.prepare('UPDATE services SET is_active = 0 WHERE id = ? AND barbershop_id = ?').run(req.params.id, shop.id);
+    } else {
+      db.prepare('DELETE FROM services WHERE id = ? AND barbershop_id = ?').run(req.params.id, shop.id);
+    }
+    res.json({ ok: true });
+  });
+
+  router.post('/shop/direct-booking', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const { clientName, clientPhone, professionalId, serviceId, branchId, dateStr, startTime, clientNotes } = req.body as {
+      clientName?: string;
+      clientPhone?: string;
+      professionalId?: string;
+      serviceId?: string;
+      branchId?: string;
+      dateStr?: string;
+      startTime?: string;
+      clientNotes?: string;
+    };
+    if (!clientName || !professionalId || !serviceId || !dateStr || !startTime) {
+      res.status(400).json({ error: 'Completa nombre del cliente, peluquero, servicio, fecha y hora.' });
+      return;
+    }
+    const emp = db
+      .prepare('SELECT branch_id FROM employees WHERE barbershop_id = ? AND professional_id = ?')
+      .get(shop.id, professionalId) as { branch_id: string } | undefined;
+    if (!emp) {
+      res.status(404).json({ error: 'Peluquero no pertenece a tu barbería.' });
+      return;
+    }
+    const svc = db
+      .prepare('SELECT id, name, duration_minutes, price_cents FROM services WHERE id = ? AND barbershop_id = ?')
+      .get(serviceId, shop.id) as
+      | { id: string; name: string; duration_minutes: number; price_cents: number }
+      | undefined;
+    if (!svc) {
+      res.status(404).json({ error: 'Servicio no pertenece a tu barbería.' });
+      return;
+    }
+
+    const startDate = new Date(`${dateStr}T${startTime}:00`);
+    if (Number.isNaN(startDate.getTime())) {
+      res.status(400).json({ error: 'Fecha u hora inválida.' });
+      return;
+    }
+    const endDate = new Date(startDate.getTime() + svc.duration_minutes * 60000);
+    const startIso = startDate.toISOString();
+    const endIso = endDate.toISOString();
+    const targetBranchId = branchId || emp.branch_id;
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const conflict = db
+        .prepare(
+          `SELECT id FROM bookings
+           WHERE professional_id = ? AND status IN ('pending', 'confirmed', 'in_progress')
+             AND NOT (ends_at <= ? OR starts_at >= ?)`
+        )
+        .get(professionalId, startIso, endIso);
+      if (conflict) {
+        db.exec('ROLLBACK');
+        res.status(409).json({ error: 'Ese peluquero ya tiene una cita solapada en esa hora.' });
+        return;
+      }
+
+      const seat = db
+        .prepare(
+          `SELECT id FROM seats
+           WHERE branch_id = ? AND status = 'active'
+             AND id NOT IN (
+               SELECT COALESCE(seat_id, '') FROM bookings
+               WHERE status IN ('pending', 'confirmed', 'in_progress')
+                 AND NOT (ends_at <= ? OR starts_at >= ?)
+             )
+           LIMIT 1`
+        )
+        .get(targetBranchId, startIso, endIso) as { id: string } | undefined;
+
+      // Create or reuse lightweight walk-in client record
+      const cleanPhone = (clientPhone || '').trim();
+      let clientUser = cleanPhone
+        ? (db.prepare("SELECT id FROM users WHERE phone = ? AND role = 'client' LIMIT 1").get(cleanPhone) as
+            | { id: string }
+            | undefined)
+        : undefined;
+      if (!clientUser) {
+        const cid = `usr_walkin_${crypto.randomUUID()}`;
+        const now = new Date().toISOString();
+        db.prepare(
+          `INSERT INTO users (id, email, password_hash, full_name, phone, role, gdpr_consent_at, created_at)
+           VALUES (?, ?, ?, ?, ?, 'client', ?, ?)`
+        ).run(
+          cid,
+          `walkin.${crypto.randomBytes(4).toString('hex')}@local.mybarber`,
+          hashPassword(crypto.randomBytes(16).toString('hex')),
+          clientName.trim(),
+          cleanPhone,
+          now,
+          now
+        );
+        clientUser = { id: cid };
+      }
+
+      const bkgId = `bkg_${crypto.randomUUID()}`;
+      const code = `MB-${crypto.randomInt(100000, 999999)}`;
+      db.prepare(
+        `INSERT INTO bookings (
+          id, booking_code, client_user_id, barbershop_id, branch_id, professional_id, seat_id, service_id,
+          modality, source, status, starts_at, ends_at,
+          service_price_cents, travel_fee_cents, discount_cents, total_cents,
+          commission_percent, platform_fee_cents, seller_net_cents, payment_mode, payment_status, client_notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'shop', 'shop_direct_agenda', 'confirmed', ?, ?, ?, 0, 0, ?, 0, 0, ?, 'in_shop', 'unpaid', ?, ?)`
+      ).run(
+        bkgId,
+        code,
+        clientUser.id,
+        shop.id,
+        targetBranchId,
+        professionalId,
+        seat?.id || null,
+        svc.id,
+        startIso,
+        endIso,
+        svc.price_cents,
+        svc.price_cents,
+        svc.price_cents,
+        clientNotes || null,
+        new Date().toISOString()
+      );
+      db.exec('COMMIT');
+      res.status(201).json({ id: bkgId, bookingCode: code });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo crear la cita directa: ${(err as Error).message}` });
+    }
   });
 
   router.post('/shop/promotions', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {

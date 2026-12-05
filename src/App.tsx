@@ -1,0 +1,118 @@
+import { useState } from 'react';
+import { AuthUser } from './types';
+import { AppRoute, Navbar } from './components/Navbar';
+import { AuthModal } from './components/AuthModal';
+import { BookingModal, BookingTarget } from './components/BookingModal';
+import { MarketplaceView } from './components/MarketplaceView';
+import { ShopDetailView } from './components/ShopDetailView';
+import { ProDetailView } from './components/ProDetailView';
+import { PortfolioView } from './components/PortfolioView';
+import { PlansView } from './components/PlansView';
+import { ApiDocsView } from './components/ApiDocsView';
+import { WorkspaceDashboard } from './components/WorkspaceDashboard';
+import { SERVER_DOMAIN } from './lib/api';
+
+export default function App() {
+  const [route, setRoute] = useState<AppRoute>({ view: 'home' });
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [bookingTarget, setBookingTarget] = useState<BookingTarget | null>(null);
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8F8F7] text-[#121316]">
+      <Navbar
+        route={route}
+        onNavigate={(r) => {
+          setRoute(r);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+        user={user}
+        onOpenAuth={() => setAuthOpen(true)}
+      />
+
+      <main className="flex-1">
+        {(route.view === 'home' || route.view === 'explore') && (
+          <MarketplaceView
+            initialModality={route.view === 'explore' ? route.modality : 'all'}
+            user={user}
+            onNavigate={setRoute}
+            onBook={setBookingTarget}
+            onRequireAuth={() => setAuthOpen(true)}
+          />
+        )}
+
+        {route.view === 'shop' && (
+          <ShopDetailView
+            slug={route.slug}
+            onNavigate={setRoute}
+            onBook={setBookingTarget}
+          />
+        )}
+
+        {route.view === 'pro' && (
+          <ProDetailView
+            slug={route.slug}
+            onNavigate={setRoute}
+            onBook={setBookingTarget}
+          />
+        )}
+
+        {route.view === 'portfolio' && (
+          <PortfolioView
+            user={user}
+            onNavigate={setRoute}
+            onRequireAuth={() => setAuthOpen(true)}
+          />
+        )}
+
+        {route.view === 'plans' && (
+          <PlansView
+            onOpenAuth={() => setAuthOpen(true)}
+            onNavigate={setRoute}
+          />
+        )}
+
+        {route.view === 'api-docs' && <ApiDocsView />}
+
+        {route.view === 'dashboard' && user && (
+          <WorkspaceDashboard
+            user={user}
+            onUserUpdate={setUser}
+            onExitToPublic={() => setRoute({ view: 'home' })}
+          />
+        )}
+      </main>
+
+      <footer className="bg-white border-t border-[#E6E5E1] py-8">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#525866]">
+          <p className="font-display font-semibold text-[#121316]">MYBARBER · {SERVER_DOMAIN}</p>
+          <div className="flex items-center gap-6">
+            <button type="button" onClick={() => setRoute({ view: 'plans' })} className="hover:text-[#121316] cursor-pointer">Planes SaaS</button>
+            <button type="button" onClick={() => setRoute({ view: 'api-docs' })} className="hover:text-[#121316] cursor-pointer">API OpenAPI</button>
+            <a href="/sitemap.xml" target="_blank" rel="noreferrer" className="hover:text-[#121316]">Sitemap</a>
+          </div>
+          <p>© {new Date().getFullYear()} MYBARBER</p>
+        </div>
+      </footer>
+
+      <AuthModal
+        isOpen={authOpen}
+        onClose={() => setAuthOpen(false)}
+        onSuccess={(u) => {
+          setUser(u);
+          if (!bookingTarget) {
+            setRoute({ view: 'dashboard' });
+          }
+        }}
+      />
+
+      <BookingModal
+        target={bookingTarget}
+        user={user}
+        onClose={() => setBookingTarget(null)}
+        onRequireAuth={() => setAuthOpen(true)}
+        onBooked={() => {}}
+      />
+    </div>
+  );
+}

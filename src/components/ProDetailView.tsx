@@ -1,0 +1,247 @@
+import { useEffect, useState } from 'react';
+import { ArrowLeft, Star, MapPin, ShieldCheck, Globe } from 'lucide-react';
+import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
+import { PortfolioItem, ReviewItem, ServiceItem } from '../types';
+import { AppRoute } from './Navbar';
+import { BookingTarget } from './BookingModal';
+
+interface ProDetailViewProps {
+  slug: string;
+  onNavigate: (r: AppRoute) => void;
+  onBook: (target: BookingTarget) => void;
+}
+
+interface ProDetailPayload {
+  pro: {
+    id: string;
+    slug: string;
+    display_name: string;
+    avatar_url: string | null;
+    bio: string;
+    years_experience: number;
+    specialties_json: string;
+    languages_json: string;
+    work_mode: string;
+    is_verified: number;
+    home_service_enabled: number;
+    home_base_city: string;
+    max_radius_km: number;
+    travel_fee_cents: number;
+    coverage_zones_json: string;
+    rating_avg: number;
+    rating_count: number;
+    completed_services_count: number;
+    badges_json: string;
+  };
+  affiliations: Array<{
+    barbershop_id: string;
+    slug: string;
+    name: string;
+    branch_id: string;
+    branch_name: string;
+    city: string;
+    address_line: string;
+    role_title: string;
+  }>;
+  services: ServiceItem[];
+  portfolio: PortfolioItem[];
+  reviews: ReviewItem[];
+}
+
+export function ProDetailView({ slug, onNavigate, onBook }: ProDetailViewProps) {
+  const [data, setData] = useState<ProDetailPayload | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    setLoading(true);
+    apiFetch<ProDetailPayload>(`/professionals/${slug}`)
+      .then(setData)
+      .finally(() => setLoading(false));
+  }, [slug]);
+
+  if (loading || !data) {
+    return <div className="max-w-[1280px] mx-auto px-6 py-12"><div className="h-64 bg-white rounded-xl animate-pulse" /></div>;
+  }
+
+  const { pro, affiliations, services, portfolio, reviews } = data;
+  const specialties = JSON.parse(pro.specialties_json || '[]') as string[];
+  const languages = JSON.parse(pro.languages_json || '[]') as string[];
+  const zones = JSON.parse(pro.coverage_zones_json || '[]') as string[];
+  const badges = JSON.parse(pro.badges_json || '[]') as string[];
+  const primaryShop = affiliations[0];
+
+  const handleBookPro = (svcId?: string) => {
+    onBook({
+      barbershopId: primaryShop?.barbershop_id || null,
+      barbershopName: primaryShop?.name || null,
+      branchId: primaryShop?.branch_id || null,
+      branchName: primaryShop?.branch_name || null,
+      professionalId: pro.id,
+      professionalName: pro.display_name,
+      supportsShop: pro.work_mode !== 'home',
+      supportsHome: Boolean(pro.home_service_enabled),
+      services,
+      preselectedServiceId: svcId,
+    });
+  };
+
+  return (
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 space-y-10 pb-20">
+      <button
+        type="button"
+        onClick={() => onNavigate({ view: 'explore' })}
+        className="inline-flex items-center gap-1.5 text-xs font-medium text-[#525866] hover:text-[#121316] cursor-pointer"
+      >
+        <ArrowLeft className="w-4 h-4" /> Volver a profesionales
+      </button>
+
+      {/* Independent Portable Profile Card */}
+      <div className="bg-white border border-[#E6E5E1] rounded-xl p-6 sm:p-8 flex flex-col md:flex-row gap-8 items-start justify-between">
+        <div className="flex flex-col sm:flex-row gap-6 items-start">
+          <div className="w-24 h-24 rounded-xl overflow-hidden bg-[#F3F2EF] border border-[#E6E5E1] shrink-0">
+            {safeImageUrl(pro.avatar_url) && (
+              <img src={safeImageUrl(pro.avatar_url)} alt={pro.display_name} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+            )}
+          </div>
+          <div className="space-y-2.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="font-display text-3xl font-bold text-[#121316]">{pro.display_name}</h1>
+              {Boolean(pro.is_verified) && (
+                <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D]">
+                  <ShieldCheck className="w-4 h-4" /> Identidad verificada
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#525866]">
+              {pro.years_experience} años de experiencia · {specialties.join(' · ')} · <span className="inline-flex items-center gap-1"><Globe className="w-3 h-3" /> {languages.join(', ')}</span>
+            </p>
+            <p className="text-sm text-[#525866] max-w-2xl leading-relaxed">{pro.bio}</p>
+            {badges.length > 0 && (
+              <p className="text-xs text-[#9A6B2F] font-medium pt-1">
+                Insignias: {badges.join(' · ')}
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="w-full md:w-auto shrink-0 flex flex-col items-start md:items-end gap-3 pt-4 md:pt-0 border-t md:border-t-0 border-[#E6E5E1]">
+          <div className="flex items-center gap-2 font-mono-num">
+            <Star className="w-4 h-4 fill-[#9A6B2F] text-[#9A6B2F]" />
+            <span className="text-lg font-bold text-[#121316]">{pro.rating_avg.toFixed(1)}</span>
+            <span className="text-xs text-[#525866]">({pro.rating_count} reseñas · {pro.completed_services_count} cortes)</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => handleBookPro()}
+            className="w-full md:w-auto px-6 py-2.5 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
+          >
+            Reservar con {pro.display_name.split(' ')[0]}
+          </button>
+        </div>
+      </div>
+
+      {/* Where they work & Home coverage */}
+      <div className="grid md:grid-cols-2 gap-6">
+        <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-2">
+          <h2 className="font-display font-semibold text-[#121316]">Establecimientos vinculados</h2>
+          {affiliations.length === 0 ? (
+            <p className="text-xs text-[#525866]">Profesional 100% independiente (sin vinculación exclusiva a un local).</p>
+          ) : (
+            affiliations.map((a) => (
+              <div key={a.branch_id} className="text-sm text-[#525866] flex items-center justify-between">
+                <span>{a.name} — {a.branch_name} ({a.address_line})</span>
+                <button
+                  type="button"
+                  onClick={() => onNavigate({ view: 'shop', slug: a.slug })}
+                  className="text-xs font-medium text-[#9A6B2F] hover:underline cursor-pointer"
+                >
+                  Ver local
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-2">
+          <h2 className="font-display font-semibold text-[#121316]">Cobertura a Domicilio</h2>
+          {pro.home_service_enabled ? (
+            <div className="text-xs text-[#525866] space-y-1">
+              <p className="text-[#15803D] font-medium flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5" /> Activo en {pro.home_base_city} (radio máximo {pro.max_radius_km} km)
+              </p>
+              <p>Coste de desplazamiento: <span className="font-mono-num font-semibold text-[#121316]">{formatEur(pro.travel_fee_cents)}</span></p>
+              {zones.length > 0 && <p>Zonas habituales: {zones.join(', ')}</p>}
+            </div>
+          ) : (
+            <p className="text-xs text-[#525866]">Atiende exclusivamente en establecimiento.</p>
+          )}
+        </div>
+      </div>
+
+      {/* Services */}
+      <div className="space-y-4">
+        <h2 className="font-display text-xl font-bold text-[#121316]">Servicios y Tarifas</h2>
+        <div className="bg-white border border-[#E6E5E1] rounded-xl divide-y divide-[#F0EFEA]">
+          {services.map((svc) => (
+            <div key={svc.id} className="p-4 flex items-center justify-between gap-4">
+              <div>
+                <p className="font-medium text-sm text-[#121316]">{svc.name}</p>
+                <p className="text-xs text-[#525866]">{svc.category} · {svc.duration_minutes} min · {svc.modality === 'home' ? 'Domicilio' : svc.modality === 'both' ? 'Local o domicilio' : 'En local'}</p>
+              </div>
+              <div className="flex items-center gap-4">
+                <span className="font-mono-num text-sm font-semibold text-[#121316]">{formatEur(svc.price_cents)}</span>
+                <button
+                  type="button"
+                  onClick={() => handleBookPro(svc.id)}
+                  className="px-3.5 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
+                >
+                  Elegir
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Portable Portfolio */}
+      <div className="space-y-4">
+        <h2 className="font-display text-xl font-bold text-[#121316]">Portfolio del Profesional</h2>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
+          {portfolio.map((item) => (
+            <div key={item.id} className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+              <div className="aspect-[4/3] bg-[#F3F2EF]">
+                {item.media_type === 'video' ? (
+                  <video src={safeImageUrl(item.media_url)} controls className="w-full h-full object-cover" />
+                ) : (
+                  <img src={safeImageUrl(item.media_url)} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                )}
+              </div>
+              <div className="p-4">
+                <p className="font-medium text-sm text-[#121316]">{item.title}</p>
+                <p className="text-xs text-[#525866] mt-0.5">{item.category} · {item.likes_count} me gusta</p>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Reviews */}
+      {reviews.length > 0 && (
+        <div className="space-y-4">
+          <h2 className="font-display text-xl font-bold text-[#121316]">Valoraciones de Clientes</h2>
+          <div className="grid md:grid-cols-2 gap-4">
+            {reviews.map((r) => (
+              <div key={r.id} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-2">
+                <div className="flex justify-between text-xs">
+                  <span className="font-semibold text-[#121316]">{r.client_name}</span>
+                  <span className="font-mono-num text-[#9A6B2F] font-semibold">{r.overall_rating}.0 ★</span>
+                </div>
+                <p className="text-sm text-[#525866]">{r.comment}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

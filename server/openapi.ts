@@ -1,0 +1,93 @@
+import { PUBLIC_BASE_URL, SERVER_DOMAIN } from './config.ts';
+
+export function buildOpenApiSpec() {
+  return {
+    openapi: '3.0.3',
+    info: {
+      title: 'MYBARBER Centralized REST API',
+      version: '1.0.0',
+      description: `API centralizada multi-tenant para Web Pública, Paneles SaaS y Apps Móviles Flutter conectadas al servidor ${SERVER_DOMAIN}.`,
+    },
+    servers: [
+      { url: `https://${SERVER_DOMAIN}/api/v1`, description: 'Servidor Producción (amrani09.ddns.net)' },
+      { url: `${PUBLIC_BASE_URL}/api/v1`, description: 'Entorno Actual' },
+    ],
+    components: {
+      securitySchemes: {
+        bearerAuth: {
+          type: 'http',
+          scheme: 'bearer',
+          bearerFormat: 'HMAC-Token',
+        },
+      },
+    },
+    paths: {
+      '/health': {
+        get: {
+          tags: ['Sistema'],
+          summary: 'Estado del servidor y base de datos',
+          responses: { '200': { description: 'Servicios operativos' } },
+        },
+      },
+      '/auth/register': {
+        post: {
+          tags: ['Autenticación'],
+          summary: 'Registro de cliente, profesional independiente o barbería',
+          responses: { '201': { description: 'Usuario creado y token emitido' } },
+        },
+      },
+      '/auth/login': {
+        post: {
+          tags: ['Autenticación'],
+          summary: 'Inicio de sesión con verificación scrypt',
+          responses: { '200': { description: 'Sesión autenticada' } },
+        },
+      },
+      '/marketplace/discover': {
+        get: {
+          tags: ['Marketplace'],
+          summary: 'Buscador avanzado de barberías, profesionales y servicios a domicilio',
+          parameters: [
+            { name: 'q', in: 'query', schema: { type: 'string' } },
+            { name: 'modality', in: 'query', schema: { type: 'string', enum: ['all', 'shop', 'home'] } },
+            { name: 'specialty', in: 'query', schema: { type: 'string' } },
+            { name: 'city', in: 'query', schema: { type: 'string' } },
+            { name: 'available_within', in: 'query', schema: { type: 'integer', enum: [30, 60, 120] } },
+          ],
+          responses: { '200': { description: 'Resultados filtrados para lista y mapa' } },
+        },
+      },
+      '/availability/slots': {
+        get: {
+          tags: ['Reservas'],
+          summary: 'Cálculo de huecos libres en servidor (profesional + sillón + descansos + desplazamiento)',
+          responses: { '200': { description: 'Lista de horas disponibles' } },
+        },
+      },
+      '/availability/home-quote': {
+        post: {
+          tags: ['Servicios a Domicilio'],
+          summary: 'Calcula cobertura, distancia km, tiempo y tarifa de desplazamiento',
+          responses: { '200': { description: 'Cotización de desplazamiento' } },
+        },
+      },
+      '/bookings': {
+        get: { tags: ['Reservas'], security: [{ bearerAuth: [] }], summary: 'Listar reservas según rol y tenant', responses: { '200': { description: 'Listado de reservas' } } },
+        post: { tags: ['Reservas'], security: [{ bearerAuth: [] }], summary: 'Crear reserva atómica con prevención de dobles reservas', responses: { '201': { description: 'Reserva creada' }, '409': { description: 'Conflicto de horario o sillón' } } },
+      },
+      '/portfolio': {
+        get: { tags: ['Portfolio Multimedia'], summary: 'Explorar fotografías y vídeos de trabajos', responses: { '200': { description: 'Galería filtrable' } } },
+        post: { tags: ['Portfolio Multimedia'], security: [{ bearerAuth: [] }], summary: 'Subir foto o vídeo con validación MIME real', responses: { '201': { description: 'Publicación añadida al portfolio' } } },
+      },
+      '/reviews': {
+        post: { tags: ['Valoraciones'], security: [{ bearerAuth: [] }], summary: 'Publicar valoración multicriterio (solo reservas completadas)', responses: { '201': { description: 'Valoración registrada' } } },
+      },
+      '/shop/overview': {
+        get: { tags: ['Panel Barbería (Multi-Tenant)'], security: [{ bearerAuth: [] }], summary: 'Datos aislados del establecimiento autenticado', responses: { '200': { description: 'Resumen multi-tenant' } } },
+      },
+      '/superadmin/overview': {
+        get: { tags: ['Superadministrador'], security: [{ bearerAuth: [] }], summary: 'Panel financiero real, auditoría, SMTP y moderación global', responses: { '200': { description: 'Métricas reales de plataforma' } } },
+      },
+    },
+  };
+}

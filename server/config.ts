@@ -1,0 +1,129 @@
+import crypto from 'node:crypto';
+import path from 'node:path';
+import fs from 'node:fs';
+import Stripe from 'stripe';
+
+export const SERVER_DOMAIN = process.env.SERVER_DOMAIN || 'amrani09.ddns.net';
+export const PUBLIC_BASE_URL = process.env.APP_URL || `https://${SERVER_DOMAIN}`;
+export const PORT = Number(process.env.PORT || 3000);
+
+export const DATA_DIR = path.resolve(process.cwd(), 'data');
+export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
+export const PORTFOLIO_UPLOADS_DIR = path.resolve(UPLOADS_DIR, 'portfolio');
+
+for (const dir of [DATA_DIR, UPLOADS_DIR, PORTFOLIO_UPLOADS_DIR]) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
+
+// Ephemeral in-memory fallback if SESSION_SECRET env var is not configured
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const ENCRYPTION_KEY = crypto.createHash('sha256').update(SESSION_SECRET).digest();
+
+export function hashPassword(password: string): string {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+export function verifyPassword(password: string, storedHash: string): boolean {
+  const parts = storedHash.split(':');
+  if (parts.length !== 2) return false;
+  const [salt, keyHex] = parts;
+  const derived = crypto.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+export interface SessionPayload {
+  uid: string;
+  role: string;
+  email: string;
+  impersonatedBy?: string;
+  exp: number;
+}
+
+export function signSessionToken(payload: Omit<SessionPayload, 'exp'>, ttlHours = 24): string {
+  const full: SessionPayload = {
+    ...payload,
+    exp: Date.now() + ttlHours * 3600 * 1000,
+  };
+  const body = Buffer.from(JSON.stringify(full)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifySessionToken(token: string): SessionPayload | null {
+  if (!token || !token.includes('.')) return null;
+  const [body, sig] = token.split('.');
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SessionPayload;
+    if (!decoded.exp || decoded.exp < Date.now()) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function encryptSecret(plainText: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', ENCRYPTION_KEY, iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${encrypted.toString('hex')}`;
+}
+
+export function decryptSecret(cipherText: string): string {
+  if (!cipherText) return '';
+  const parts = cipherText.split(':');
+  if (parts.length !== 3) return '';
+  try {
+    const [ivHex, tagHex, dataHex] = parts;
+    const decipher = crypto.createDecipheriv('aes-256-gcm', ENCRYPTION_KEY, Buffer.from(ivHex, 'hex'));
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    return decipher.update(Buffer.from(dataHex, 'hex')).toString('utf8') + decipher.final('utf8');
+  } catch {
+    return '';
+  }
+}
+
+export function getStripeClient(): Stripe | null {
+  const key = process.env.STRIPE_SECRET_KEY;
+  if (!key || key.trim() === '') return null;
+  return new Stripe(key);
+}
+
+// Validate real file signature (magic bytes) rather than trusting file extension
+export function detectRealMediaMime(buffer: Buffer): { mime: string; mediaType: 'image' | 'video'; ext: string } | null {
+  if (buffer.length < 12) return null;
+  // JPEG
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mime: 'image/jpeg', mediaType: 'image', ext: 'jpg' };
+  }
+  // PNG
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    return { mime: 'image/png', mediaType: 'image', ext: 'png' };
+  }
+  // WebP (RIFF....WEBP)
+  if (buffer.subarray(0, 4).toString('ascii') === 'RIFF' && buffer.subarray(8, 12).toString('ascii') === 'WEBP') {
+    return { mime: 'image/webp', mediaType: 'image', ext: 'webp' };
+  }
+  // MP4 (....ftyp)
+  if (buffer.subarray(4, 8).toString('ascii') === 'ftyp') {
+    return { mime: 'video/mp4', mediaType: 'video', ext: 'mp4' };
+  }
+  // WebM (1A 45 DF A3)
+  if (buffer[0] === 0x1a && buffer[1] === 0x45 && buffer[2] === 0xdf && buffer[3] === 0xa3) {
+    return { mime: 'video/webm', mediaType: 'video', ext: 'webm' };
+  }
+  return null;
+}

@@ -1,0 +1,1315 @@
+import { FormEvent, useEffect, useState } from 'react';
+import {
+  Calendar,
+  CreditCard,
+  Download,
+  Image as ImageIcon,
+  LogOut,
+  Mail,
+  MapPin,
+  Scissors,
+  ShieldAlert,
+  Star,
+  Store,
+  Users,
+} from 'lucide-react';
+import { AuthUser, BookingRow, PortfolioItem, PromotionItem, ServiceItem } from '../types';
+import { apiFetch, formatEur, safeImageUrl, SERVER_DOMAIN, setAuthToken } from '../lib/api';
+
+interface WorkspaceDashboardProps {
+  user: AuthUser;
+  onUserUpdate: (u: AuthUser | null) => void;
+  onExitToPublic: () => void;
+}
+
+export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: WorkspaceDashboardProps) {
+  const [section, setSection] = useState<string>(() => {
+    if (user.role === 'superadmin') return 'super_finance';
+    if (user.role === 'barbershop_admin') return 'shop_overview';
+    if (user.role === 'barber' || user.role === 'independent_pro') return 'pro_agenda';
+    return 'client_bookings';
+  });
+
+  const [bookings, setBookings] = useState<BookingRow[]>([]);
+  const [statusMsg, setStatusMsg] = useState('');
+  const [errorMsg, setErrorMsg] = useState('');
+
+  // Client state
+  const [clientData, setClientData] = useState<{
+    notifications: Array<{ id: string; title: string; body: string; is_read: number; created_at: string }>;
+    coupons: PromotionItem[];
+  } | null>(null);
+  const [cutNotes, setCutNotes] = useState(user.preferredCutNotes || '');
+  const [reviewBookingId, setReviewBookingId] = useState<string | null>(null);
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewComment, setReviewComment] = useState('');
+
+  // Pro state
+  const [proData, setProData] = useState<{
+    pro: Record<string, unknown>;
+    services: ServiceItem[];
+    portfolio: PortfolioItem[];
+    earnings: { gross_cents: number; fee_cents: number; net_cents: number; completed_count: number };
+  } | null>(null);
+  const [uploadTitle, setUploadTitle] = useState('');
+  const [uploadCat, setUploadCat] = useState('Degradados');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [newSvcName, setNewSvcName] = useState('');
+  const [newSvcPrice, setNewSvcPrice] = useState('25');
+  const [newSvcMins, setNewSvcMins] = useState('45');
+  const [homeCity, setHomeCity] = useState('Madrid');
+  const [homeRadius, setHomeRadius] = useState(12);
+  const [homeFeeEur, setHomeFeeEur] = useState('10');
+
+  // Shop Admin state
+  const [shopData, setShopData] = useState<{
+    shop: Record<string, unknown>;
+    branches: Array<Record<string, unknown>>;
+    seats: Array<Record<string, unknown>>;
+    services: ServiceItem[];
+    promotions: PromotionItem[];
+    plans: Array<Record<string, unknown>>;
+    financials: { gross_cents: number; net_cents: number; total_bookings: number; completed_bookings: number };
+  } | null>(null);
+  const [branchName, setBranchName] = useState('');
+  const [branchAddr, setBranchAddr] = useState('');
+  const [branchCity, setBranchCity] = useState('Madrid');
+  const [seatCode, setSeatCode] = useState('');
+  const [seatName, setSeatName] = useState('');
+  const [promoTitle, setPromoTitle] = useState('');
+  const [promoDiscount, setPromoDiscount] = useState('15');
+  const [promoCode, setPromoCode] = useState('');
+
+  // Superadmin state
+  const [superData, setSuperData] = useState<{
+    finance: {
+      total_volume_cents: number;
+      subscription_revenue_cents: number;
+      commission_revenue_cents: number;
+      refunded_cents: number;
+    };
+    bookingKpis: { total: number; completed: number; canceled: number; home_services: number };
+    users: Array<{ id: string; email: string; full_name: string; role: string; is_active: number }>;
+    barbershops: Array<{ id: string; name: string; slug: string; plan_code: string; status: string; rating_avg: number }>;
+    professionals: Array<{ id: string; display_name: string; home_base_city: string; is_verified: number; completed_services_count: number }>;
+    commissions: Array<{ id: string; label: string; new_client_percent: number; recurring_client_percent: number }>;
+    reports: Array<{ id: string; target_type: string; target_id: string; reason: string; status: string; reporter_name: string }>;
+    auditLogs: Array<{ id: string; actor_email: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
+    smtp: { host: string; port: number; username: string; hasPassword: boolean; encryption: string; from_address: string; from_name: string };
+    emailTemplates: Array<{ code: string; name: string; subject: string; body: string; updated_at: string }>;
+    platformSettings?: Record<string, string>;
+    envStatus?: Array<{ key: string; configured: boolean; displayValue: string; scope: string }>;
+  } | null>(null);
+  const [cfgDomain, setCfgDomain] = useState(SERVER_DOMAIN);
+  const [cfgAppUrl, setCfgAppUrl] = useState(`https://${SERVER_DOMAIN}`);
+  const [cfgAdminDomain, setCfgAdminDomain] = useState(`admin.${SERVER_DOMAIN}`);
+  const [cfgAdminEmail, setCfgAdminEmail] = useState('');
+  const [cfgTimezone, setCfgTimezone] = useState('Europe/Madrid');
+  const [cfgCurrency, setCfgCurrency] = useState('EUR');
+  const [cfgStorageDriver, setCfgStorageDriver] = useState('local');
+  const [cfgHoldMinutes, setCfgHoldMinutes] = useState('15');
+  const [smtpHost, setSmtpHost] = useState('');
+  const [smtpPort, setSmtpPort] = useState('587');
+  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpPass, setSmtpPass] = useState('');
+  const [smtpEncryption, setSmtpEncryption] = useState('tls');
+  const [smtpFromAddress, setSmtpFromAddress] = useState(`no-reply@${SERVER_DOMAIN}`);
+  const [smtpFromName, setSmtpFromName] = useState('MYBARBER');
+  const [smtpTestEmail, setSmtpTestEmail] = useState('');
+  const [selectedTplCode, setSelectedTplCode] = useState('booking_confirmed');
+  const [tplSubject, setTplSubject] = useState('');
+  const [tplBody, setTplBody] = useState('');
+  const [impersonateReason, setImpersonateReason] = useState('');
+
+  const loadWorkspaceData = async () => {
+    setErrorMsg('');
+    try {
+      const bRes = await apiFetch<{ bookings: BookingRow[] }>('/bookings');
+      setBookings(bRes.bookings);
+
+      if (user.role === 'client') {
+        const cRes = await apiFetch<NonNullable<typeof clientData>>('/client/dashboard');
+        setClientData(cRes);
+      } else if (user.role === 'barber' || user.role === 'independent_pro') {
+        const pRes = await apiFetch<NonNullable<typeof proData>>('/pro/overview');
+        setProData(pRes);
+        setHomeCity(String(pRes.pro.home_base_city || 'Madrid'));
+        setHomeRadius(Number(pRes.pro.max_radius_km || 12));
+        setHomeFeeEur(String(Number(pRes.pro.travel_fee_cents || 800) / 100));
+      } else if (user.role === 'barbershop_admin') {
+        const sRes = await apiFetch<NonNullable<typeof shopData>>('/shop/overview');
+        setShopData(sRes);
+      } else if (user.role === 'superadmin') {
+        const saRes = await apiFetch<NonNullable<typeof superData>>('/superadmin/overview');
+        setSuperData(saRes);
+        setSmtpHost(saRes.smtp?.host || '');
+        setSmtpPort(String(saRes.smtp?.port || 587));
+        setSmtpUser(saRes.smtp?.username || '');
+        setSmtpEncryption(saRes.smtp?.encryption || 'tls');
+        setSmtpFromAddress(saRes.smtp?.from_address || `no-reply@${SERVER_DOMAIN}`);
+        setSmtpFromName(saRes.smtp?.from_name || 'MYBARBER');
+        if (saRes.platformSettings) {
+          setCfgDomain(saRes.platformSettings.server_domain || SERVER_DOMAIN);
+          setCfgAppUrl(saRes.platformSettings.app_url || `https://${SERVER_DOMAIN}`);
+          setCfgAdminDomain(saRes.platformSettings.admin_domain || `admin.${SERVER_DOMAIN}`);
+          setCfgAdminEmail(saRes.platformSettings.admin_email || '');
+          setCfgTimezone(saRes.platformSettings.default_timezone || 'Europe/Madrid');
+          setCfgCurrency(saRes.platformSettings.default_currency || 'EUR');
+          setCfgStorageDriver(saRes.platformSettings.storage_driver || 'local');
+          setCfgHoldMinutes(saRes.platformSettings.reservation_hold_minutes || '15');
+        }
+        const activeTpl = saRes.emailTemplates?.find((t) => t.code === selectedTplCode) || saRes.emailTemplates?.[0];
+        if (activeTpl) {
+          setSelectedTplCode(activeTpl.code);
+          setTplSubject(activeTpl.subject);
+          setTplBody(activeTpl.body);
+        }
+      }
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  useEffect(() => {
+    loadWorkspaceData();
+  }, [user.id, user.role]);
+
+  const notifyOk = (msg: string) => {
+    setStatusMsg(msg);
+    setErrorMsg('');
+  };
+
+  const handleLogout = () => {
+    setAuthToken(null);
+    onUserUpdate(null);
+    onExitToPublic();
+  };
+
+  const updateBookingStatus = async (bookingId: string, status: string) => {
+    try {
+      await apiFetch(`/bookings/${bookingId}/status`, { method: 'PATCH', body: JSON.stringify({ status }) });
+      notifyOk(`Reserva actualizada a estado: ${status}`);
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const submitReview = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!reviewBookingId) return;
+    try {
+      await apiFetch('/reviews', {
+        method: 'POST',
+        body: JSON.stringify({
+          bookingId: reviewBookingId,
+          overallRating: reviewRating,
+          qualityRating: reviewRating,
+          punctualityRating: reviewRating,
+          valueRating: reviewRating,
+          hygieneRating: reviewRating,
+          comment: reviewComment,
+        }),
+      });
+      setReviewBookingId(null);
+      setReviewComment('');
+      notifyOk('Valoración verificada publicada.');
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const downloadGdprExport = async () => {
+    const data = await apiFetch<unknown>('/client/gdpr-export');
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `mybarber-datos-rgpd-${user.id}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const uploadPortfolioItem = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!uploadFile || !uploadTitle.trim()) return;
+    const fd = new FormData();
+    fd.append('file', uploadFile);
+    fd.append('title', uploadTitle.trim());
+    fd.append('category', uploadCat);
+    fd.append('clientConsentConfirmed', 'true');
+    try {
+      await apiFetch('/portfolio', { method: 'POST', body: fd });
+      setUploadTitle('');
+      setUploadFile(null);
+      notifyOk('Trabajo añadido a tu portfolio personal.');
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const createProService = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/pro/services', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newSvcName,
+          category: 'Degradados',
+          durationMinutes: Number(newSvcMins),
+          priceCents: Math.round(Number(newSvcPrice) * 100),
+          modality: 'home',
+        }),
+      });
+      setNewSvcName('');
+      notifyOk('Servicio publicado.');
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const saveHomeCoverage = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/pro/profile', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          homeServiceEnabled: true,
+          homeBaseCity: homeCity,
+          maxRadiusKm: Number(homeRadius),
+          travelFeeCents: Math.round(Number(homeFeeEur) * 100),
+        }),
+      });
+      notifyOk('Zonas y tarifa de desplazamiento actualizadas.');
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const createBranch = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/shop/branches', {
+        method: 'POST',
+        body: JSON.stringify({ name: branchName, addressLine: branchAddr, city: branchCity }),
+      });
+      setBranchName('');
+      setBranchAddr('');
+      notifyOk('Sucursal añadida correctamente.');
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const createSeat = async (e: FormEvent) => {
+    e.preventDefault();
+    const firstBranch = shopData?.branches[0];
+    if (!firstBranch) return;
+    try {
+      await apiFetch('/shop/seats', {
+        method: 'POST',
+        body: JSON.stringify({ branchId: firstBranch.id, code: seatCode, name: seatName }),
+      });
+      setSeatCode('');
+      setSeatName('');
+      notifyOk('Sillón añadido a la sucursal.');
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const createPromo = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/shop/promotions', {
+        method: 'POST',
+        body: JSON.stringify({ title: promoTitle, discountPercent: Number(promoDiscount), couponCode: promoCode }),
+      });
+      setPromoTitle('');
+      setPromoCode('');
+      notifyOk('Promoción activada.');
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const changePlan = async (planCode: string) => {
+    try {
+      await apiFetch('/shop/subscription/change', { method: 'POST', body: JSON.stringify({ planCode }) });
+      notifyOk(`Suscripción actualizada a plan ${planCode.toUpperCase()}.`);
+      loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const impersonateUser = async (targetUserId: string) => {
+    const reason = impersonateReason.trim() || 'Revisión técnica solicitada por titular de cuenta';
+    try {
+      const res = await apiFetch<{ token: string; user: AuthUser }>('/superadmin/impersonate', {
+        method: 'POST',
+        body: JSON.stringify({ targetUserId, reason }),
+      });
+      setAuthToken(res.token);
+      onUserUpdate(res.user);
+      notifyOk(`Acceso delegado iniciado como ${res.user.email} (registrado en auditoría).`);
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
+  };
+
+  const menuItems =
+    user.role === 'superadmin'
+      ? [
+          { id: 'super_finance', label: 'Finanzas y KPIs', icon: CreditCard },
+          { id: 'super_tenants', label: 'Barberías y Profesionales', icon: Store },
+          { id: 'super_moderation', label: 'Moderación y Comisiones', icon: ShieldAlert },
+          { id: 'super_smtp', label: 'Servidor, Variables y SMTP', icon: Mail },
+          { id: 'super_audit', label: 'Usuarios y Auditoría', icon: Users },
+        ]
+      : user.role === 'barbershop_admin'
+      ? [
+          { id: 'shop_overview', label: 'Resumen y Agenda', icon: Calendar },
+          { id: 'shop_infra', label: 'Sucursales y Sillones', icon: Store },
+          { id: 'shop_catalog', label: 'Servicios y Cupones', icon: Scissors },
+          { id: 'shop_billing', label: 'Suscripción Stripe', icon: CreditCard },
+        ]
+      : user.role === 'barber' || user.role === 'independent_pro'
+      ? [
+          { id: 'pro_agenda', label: 'Agenda y Ganancias', icon: Calendar },
+          { id: 'pro_portfolio', label: 'Mi Portfolio', icon: ImageIcon },
+          { id: 'pro_services', label: 'Servicios y Domicilio', icon: MapPin },
+        ]
+      : [
+          { id: 'client_bookings', label: 'Mis Reservas', icon: Calendar },
+          { id: 'client_loyalty', label: 'Fidelización y RGPD', icon: Star },
+        ];
+
+  return (
+    <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-8 pb-20">
+      <div className="grid lg:grid-cols-12 gap-6 items-start">
+        {/* Sidebar */}
+        <aside className="lg:col-span-3 bg-white border border-[#E6E5E1] rounded-xl p-4 space-y-4">
+          <div className="pb-3 border-b border-[#F0EFEA]">
+            <p className="font-display font-semibold text-[#121316] truncate">{user.fullName}</p>
+            <p className="text-xs text-[#525866] truncate">{user.email}</p>
+            <p className="text-xs font-mono-num text-[#9A6B2F] mt-1">Rol: {user.role}</p>
+            {user.impersonatedBy && (
+              <p className="text-[11px] text-[#DC2626] mt-1">Acceso delegado por {user.impersonatedBy}</p>
+            )}
+          </div>
+
+          <nav className="space-y-1">
+            {menuItems.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setSection(item.id)}
+                  className={`w-full flex items-center gap-2.5 px-3 py-2 text-xs font-medium rounded-lg transition-colors cursor-pointer ${
+                    active ? 'bg-[#121316] text-white' : 'text-[#525866] hover:bg-[#F3F2EF] hover:text-[#121316]'
+                  }`}
+                >
+                  <Icon className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="pt-3 border-t border-[#F0EFEA] space-y-1.5">
+            <button
+              type="button"
+              onClick={onExitToPublic}
+              className="w-full py-2 px-3 text-xs font-medium text-[#121316] border border-[#E6E5E1] rounded-lg hover:border-[#121316] cursor-pointer"
+            >
+              Ir al Marketplace público
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#DC2626] hover:bg-red-50 rounded-lg cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Cerrar sesión
+            </button>
+          </div>
+        </aside>
+
+        {/* Main Workspace Viewport */}
+        <div className="lg:col-span-9 space-y-6">
+          {/* Context Breadcrumb */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E6E5E1]">
+            <p className="text-xs text-[#525866]">
+              Mi Panel / <span className="text-[#121316] font-medium">{menuItems.find((m) => m.id === section)?.label}</span>
+            </p>
+            <span className="text-xs font-mono-num text-[#525866]">Servidor: {SERVER_DOMAIN}</span>
+          </div>
+
+          {statusMsg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-[#15803D] text-xs font-medium rounded-lg">{statusMsg}</div>}
+          {errorMsg && <div className="p-3 bg-red-50 border border-red-200 text-[#DC2626] text-xs font-medium rounded-lg">{errorMsg}</div>}
+
+          {/* CLIENT SECTIONS */}
+          {section === 'client_bookings' && (
+            <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+              <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
+                <h2 className="font-display font-semibold text-[#121316]">Historial y Próximas Citas</h2>
+                <span className="text-xs font-mono-num text-[#525866]">{bookings.length} reservas</span>
+              </div>
+              {bookings.length === 0 ? (
+                <div className="p-8 text-center space-y-3">
+                  <p className="text-sm text-[#525866]">Aún no tienes reservas registradas.</p>
+                  <button type="button" onClick={onExitToPublic} className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">
+                    Explorar barberías y reservar
+                  </button>
+                </div>
+              ) : (
+                <div className="divide-y divide-[#F0EFEA]">
+                  {bookings.map((b) => (
+                    <div key={b.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <p className="font-medium text-sm text-[#121316]">
+                          <span className="font-mono-num text-[#9A6B2F]">{b.booking_code}</span> · {b.service_name} con {b.professional_name}
+                        </p>
+                        <p className="text-xs text-[#525866] font-mono-num">
+                          {new Date(b.starts_at).toLocaleString('es-ES')} · {b.modality === 'home' ? `Domicilio (${b.home_address})` : `${b.barbershop_name || ''} ${b.seat_name || ''}`}
+                        </p>
+                        <p className="text-xs text-[#525866]">
+                          Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Importe: <span className="font-mono-num">{formatEur(b.total_cents)}</span>
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {b.status === 'confirmed' && (
+                          <button
+                            type="button"
+                            onClick={() => updateBookingStatus(b.id, 'canceled')}
+                            className="px-3 py-1.5 border border-[#DC2626] text-[#DC2626] text-xs font-medium rounded-lg hover:bg-red-50 cursor-pointer"
+                          >
+                            Cancelar
+                          </button>
+                        )}
+                        {b.status === 'completed' && !b.has_review && (
+                          <button
+                            type="button"
+                            onClick={() => setReviewBookingId(b.id)}
+                            className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                          >
+                            Valorar cita
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {reviewBookingId && (
+                <form onSubmit={submitReview} className="p-5 bg-[#F8F8F7] border-t border-[#E6E5E1] space-y-3">
+                  <h3 className="font-display text-sm font-semibold text-[#121316]">Publicar valoración verificada</h3>
+                  <div className="flex items-center gap-3">
+                    <label className="text-xs text-[#525866]">Estrellas (1–5):</label>
+                    <select value={reviewRating} onChange={(e) => setReviewRating(Number(e.target.value))} className="px-2 py-1 text-xs bg-white border border-[#D8D7D2] rounded">
+                      {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} estrellas</option>)}
+                    </select>
+                  </div>
+                  <textarea
+                    required
+                    rows={2}
+                    value={reviewComment}
+                    onChange={(e) => setReviewComment(e.target.value)}
+                    placeholder="Describe puntualidad, calidad del corte e higiene..."
+                    className="w-full p-2.5 text-sm bg-white border border-[#D8D7D2] rounded-lg"
+                  />
+                  <div className="flex gap-2">
+                    <button type="submit" className="px-4 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg">Enviar valoración</button>
+                    <button type="button" onClick={() => setReviewBookingId(null)} className="px-3 py-1.5 text-xs text-[#525866]">Cancelar</button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
+          {section === 'client_loyalty' && (
+            <div className="space-y-6">
+              <div className="grid sm:grid-cols-2 gap-4">
+                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-1">
+                  <p className="text-xs text-[#525866]">Puntos de fidelidad acumulados</p>
+                  <p className="font-mono-num text-3xl font-bold text-[#121316]">{user.loyaltyPoints} pts</p>
+                </div>
+                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex items-center justify-between">
+                  <div>
+                    <p className="text-xs font-semibold text-[#121316]">Portabilidad RGPD</p>
+                    <p className="text-xs text-[#525866] mt-0.5">Descarga tu perfil y reservas en JSON.</p>
+                  </div>
+                  <button type="button" onClick={downloadGdprExport} className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#121316] text-xs font-medium rounded-lg cursor-pointer">
+                    <Download className="w-3.5 h-3.5" /> Exportar
+                  </button>
+                </div>
+              </div>
+
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                <h3 className="font-display font-semibold text-[#121316]">Notas y Preferencias de Corte</h3>
+                <textarea
+                  rows={2}
+                  value={cutNotes}
+                  onChange={(e) => setCutNotes(e.target.value)}
+                  placeholder="Ej. Degradado medio a cero, textura superior con tijera..."
+                  className="w-full p-2.5 text-sm border border-[#D8D7D2] rounded-lg"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await apiFetch('/client/profile', { method: 'PATCH', body: JSON.stringify({ preferredCutNotes: cutNotes }) });
+                    notifyOk('Preferencias guardadas.');
+                  }}
+                  className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                >
+                  Guardar preferencias
+                </button>
+              </div>
+
+              {clientData && (
+                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                  <div className="flex items-center justify-between">
+                    <h3 className="font-display font-semibold text-[#121316]">Notificaciones recientes</h3>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiFetch('/client/notifications/read-all', { method: 'POST' });
+                        loadWorkspaceData();
+                      }}
+                      className="text-xs text-[#9A6B2F] cursor-pointer"
+                    >
+                      Marcar leídas
+                    </button>
+                  </div>
+                  <div className="divide-y divide-[#F0EFEA]">
+                    {clientData.notifications.map((n) => (
+                      <div key={n.id} className="py-2.5 text-xs">
+                        <p className="font-medium text-[#121316]">{n.title}</p>
+                        <p className="text-[#525866]">{n.body}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* PROFESSIONAL / BARBER SECTIONS */}
+          {section === 'pro_agenda' && (
+            <div className="space-y-6">
+              {proData && (
+                <div className="grid grid-cols-3 gap-4">
+                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                    <p className="text-xs text-[#525866]">Ingresos netos</p>
+                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(proData.earnings.net_cents)}</p>
+                  </div>
+                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                    <p className="text-xs text-[#525866]">Comisión plataforma</p>
+                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(proData.earnings.fee_cents)}</p>
+                  </div>
+                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                    <p className="text-xs text-[#525866]">Servicios completados</p>
+                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{proData.earnings.completed_count}</p>
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E6E5E1]">
+                  <h2 className="font-display font-semibold text-[#121316]">Agenda de Citas Asignadas</h2>
+                </div>
+                <div className="divide-y divide-[#F0EFEA]">
+                  {bookings.length === 0 ? (
+                    <p className="p-6 text-sm text-[#525866]">No tienes citas pendientes todavía.</p>
+                  ) : (
+                    bookings.map((b) => (
+                      <div key={b.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="text-xs space-y-1">
+                          <p className="font-semibold text-[#121316] text-sm">{b.client_name} · {b.service_name}</p>
+                          <p className="font-mono-num text-[#525866]">{new Date(b.starts_at).toLocaleString('es-ES')} · {b.modality === 'home' ? b.home_address : 'En local'}</p>
+                          <p className="text-[#525866]">Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Neto: <span className="font-mono-num">{formatEur(b.seller_net_cents)}</span></p>
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          {b.status === 'confirmed' && (
+                            <button type="button" onClick={() => updateBookingStatus(b.id, 'completed')} className="px-3 py-1.5 bg-[#15803D] text-white text-xs font-medium rounded-lg cursor-pointer">
+                              Completar
+                            </button>
+                          )}
+                          {b.status === 'confirmed' && (
+                            <button type="button" onClick={() => updateBookingStatus(b.id, 'canceled')} className="px-3 py-1.5 border border-[#DC2626] text-[#DC2626] text-xs font-medium rounded-lg cursor-pointer">
+                              Cancelar
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'pro_portfolio' && proData && (
+            <div className="space-y-6">
+              <form onSubmit={uploadPortfolioItem} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
+                <h2 className="font-display font-semibold text-[#121316]">Subir Fotografía o Vídeo al Portfolio Personal</h2>
+                <p className="text-xs text-[#525866]">Tu portfolio es tuyo: se conserva aunque cambies de barbería. Validación MIME real en servidor.</p>
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <input type="text" required value={uploadTitle} onChange={(e) => setUploadTitle(e.target.value)} placeholder="Título del corte o técnica" className="px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  <select value={uploadCat} onChange={(e) => setUploadCat(e.target.value)} className="px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg">
+                    <option value="Degradados">Degradados</option>
+                    <option value="Barba">Barba</option>
+                    <option value="Corte Moderno">Corte Moderno</option>
+                    <option value="Corte Clásico">Corte Clásico</option>
+                    <option value="A Domicilio">A Domicilio</option>
+                  </select>
+                  <input type="file" required accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="text-xs py-1.5" />
+                </div>
+                <button type="submit" className="px-5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Publicar en Portfolio</button>
+              </form>
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {proData.portfolio.map((item) => (
+                  <div key={item.id} className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+                    <div className="aspect-[4/3] bg-[#F3F2EF]">
+                      {item.media_type === 'video' ? (
+                        <video src={safeImageUrl(item.media_url)} controls className="w-full h-full object-cover" />
+                      ) : (
+                        <img src={safeImageUrl(item.media_url)} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                      )}
+                    </div>
+                    <div className="p-3 flex items-center justify-between text-xs">
+                      <span className="font-medium text-[#121316] truncate">{item.title}</span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiFetch(`/portfolio/${item.id}`, { method: 'DELETE' });
+                          loadWorkspaceData();
+                        }}
+                        className="text-[#DC2626] cursor-pointer"
+                      >
+                        Eliminar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {section === 'pro_services' && proData && (
+            <div className="grid md:grid-cols-2 gap-6">
+              <form onSubmit={saveHomeCoverage} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Configuración Servicio a Domicilio</h2>
+                <div className="space-y-2">
+                  <label className="block text-xs text-[#525866]">Ciudad base</label>
+                  <input type="text" value={homeCity} onChange={(e) => setHomeCity(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#525866]">Radio máximo (km)</label>
+                    <input type="number" min={1} max={100} value={homeRadius} onChange={(e) => setHomeRadius(Number(e.target.value))} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866]">Coste desplazamiento (€)</label>
+                    <input type="number" min={0} step="0.5" value={homeFeeEur} onChange={(e) => setHomeFeeEur(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                </div>
+                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Guardar cobertura</button>
+              </form>
+
+              <form onSubmit={createProService} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Publicar Nuevo Servicio</h2>
+                <input type="text" required value={newSvcName} onChange={(e) => setNewSvcName(e.target.value)} placeholder="Nombre del servicio" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#525866]">Precio (€)</label>
+                    <input type="number" required min={5} value={newSvcPrice} onChange={(e) => setNewSvcPrice(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866]">Duración (min)</label>
+                    <input type="number" required min={15} step={5} value={newSvcMins} onChange={(e) => setNewSvcMins(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                </div>
+                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Añadir servicio</button>
+              </form>
+            </div>
+          )}
+
+          {/* BARBERSHOP ADMIN SECTIONS */}
+          {section === 'shop_overview' && shopData && (
+            <div className="space-y-6">
+              <div className="grid sm:grid-cols-4 gap-4">
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Plan activo</p>
+                  <p className="font-display text-xl font-bold text-[#9A6B2F] mt-1">{String(shopData.shop.plan_code).toUpperCase()}</p>
+                </div>
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Volumen reservas</p>
+                  <p className="font-mono-num text-xl font-bold text-[#121316] mt-1">{formatEur(shopData.financials.gross_cents)}</p>
+                </div>
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Sedes / Sillones</p>
+                  <p className="font-mono-num text-xl font-bold text-[#121316] mt-1">{shopData.branches.length} / {shopData.seats.length}</p>
+                </div>
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Citas totales</p>
+                  <p className="font-mono-num text-xl font-bold text-[#121316] mt-1">{shopData.financials.total_bookings}</p>
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E6E5E1]"><h2 className="font-display font-semibold text-[#121316]">Reservas del Establecimiento</h2></div>
+                <div className="divide-y divide-[#F0EFEA]">
+                  {bookings.length === 0 ? (
+                    <p className="p-6 text-sm text-[#525866]">Sin reservas todavía.</p>
+                  ) : (
+                    bookings.map((b) => (
+                      <div key={b.id} className="p-4 flex items-center justify-between gap-3 text-xs">
+                        <div>
+                          <p className="font-semibold text-[#121316]">{b.booking_code} · {b.client_name} · {b.service_name}</p>
+                          <p className="text-[#525866] font-mono-num">{new Date(b.starts_at).toLocaleString('es-ES')} · {b.seat_name || 'Sin sillón'}</p>
+                        </div>
+                        <span className="font-mono-num font-semibold text-[#121316]">{formatEur(b.total_cents)} ({b.status})</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'shop_infra' && shopData && (
+            <div className="grid md:grid-cols-2 gap-6">
+              <form onSubmit={createBranch} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Añadir Sucursal</h2>
+                <input type="text" required value={branchName} onChange={(e) => setBranchName(e.target.value)} placeholder="Nombre sede (ej. Sede Retiro)" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                <input type="text" required value={branchAddr} onChange={(e) => setBranchAddr(e.target.value)} placeholder="Dirección completa" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                <input type="text" required value={branchCity} onChange={(e) => setBranchCity(e.target.value)} placeholder="Ciudad" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Crear sucursal</button>
+              </form>
+
+              <form onSubmit={createSeat} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Añadir Sillón / Puesto de Trabajo</h2>
+                <input type="text" required value={seatCode} onChange={(e) => setSeatCode(e.target.value)} placeholder="Código (ej. SILLON-03)" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                <input type="text" required value={seatName} onChange={(e) => setSeatName(e.target.value)} placeholder="Nombre descriptivo" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Añadir sillón</button>
+              </form>
+            </div>
+          )}
+
+          {section === 'shop_catalog' && shopData && (
+            <div className="grid md:grid-cols-2 gap-6">
+              <form onSubmit={createPromo} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Crear Promoción o Cupón</h2>
+                <input type="text" required value={promoTitle} onChange={(e) => setPromoTitle(e.target.value)} placeholder="Título de la promoción" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                <div className="grid grid-cols-2 gap-3">
+                  <input type="number" required min={5} max={80} value={promoDiscount} onChange={(e) => setPromoDiscount(e.target.value)} placeholder="% dto" className="px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  <input type="text" required value={promoCode} onChange={(e) => setPromoCode(e.target.value.toUpperCase())} placeholder="Código (ej. OTONO20)" className="px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                </div>
+                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Activar cupón</button>
+              </form>
+
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-2">
+                <h2 className="font-display font-semibold text-[#121316]">Servicios Activos ({shopData.services.length})</h2>
+                {shopData.services.map((s) => (
+                  <div key={s.id} className="flex justify-between text-xs py-1.5 border-b border-[#F0EFEA]">
+                    <span>{s.name} ({s.duration_minutes}m)</span>
+                    <span className="font-mono-num font-semibold">{formatEur(s.price_cents)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {section === 'shop_billing' && shopData && (
+            <div className="space-y-6">
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="font-display font-semibold text-[#121316]">Stripe Connect (Pagos Marketplace)</h2>
+                  <p className="text-xs text-[#525866]">Recibe liquidaciones automáticas de reservas online en tu cuenta bancaria.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const r = await apiFetch<{ message: string }>('/shop/stripe-connect', { method: 'POST' });
+                    notifyOk(r.message);
+                    loadWorkspaceData();
+                  }}
+                  className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                >
+                  {shopData.shop.stripe_connected ? 'Cuenta Stripe conectada' : 'Conectar Stripe'}
+                </button>
+              </div>
+
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                {shopData.plans.map((p) => {
+                  const isCurrent = shopData.shop.plan_code === p.code;
+                  return (
+                    <div key={String(p.id)} className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex flex-col justify-between space-y-4">
+                      <div>
+                        <p className="font-display font-bold text-[#9A6B2F]">{String(p.name)}</p>
+                        <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(Number(p.monthly_price_cents))}</p>
+                        <p className="text-xs text-[#525866] mt-1">Hasta {String(p.max_branches)} sedes · {String(p.max_professionals)} pros</p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isCurrent}
+                        onClick={() => changePlan(String(p.code))}
+                        className="w-full py-2 text-xs font-medium rounded-lg bg-[#121316] text-white disabled:opacity-40 cursor-pointer"
+                      >
+                        {isCurrent ? 'Plan actual' : 'Cambiar a este plan'}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* SUPERADMIN SECTIONS */}
+          {section === 'super_finance' && superData && (
+            <div className="space-y-6">
+              <div className="grid sm:grid-cols-4 gap-4">
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Volumen total procesado</p>
+                  <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(superData.finance.total_volume_cents)}</p>
+                </div>
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Ingresos suscripciones</p>
+                  <p className="font-mono-num text-2xl font-bold text-[#15803D] mt-1">{formatEur(superData.finance.subscription_revenue_cents)}</p>
+                </div>
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Ingresos comisiones</p>
+                  <p className="font-mono-num text-2xl font-bold text-[#9A6B2F] mt-1">{formatEur(superData.finance.commission_revenue_cents)}</p>
+                </div>
+                <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                  <p className="text-xs text-[#525866]">Reservas (Total / Dom.)</p>
+                  <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{superData.bookingKpis.total} / {superData.bookingKpis.home_services}</p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'super_tenants' && superData && (
+            <div className="space-y-6">
+              <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E6E5E1]"><h2 className="font-display font-semibold text-[#121316]">Barberías Registradas</h2></div>
+                <div className="divide-y divide-[#F0EFEA]">
+                  {superData.barbershops.map((s) => (
+                    <div key={s.id} className="p-4 flex items-center justify-between text-xs">
+                      <div>
+                        <p className="font-semibold text-[#121316]">{s.name}</p>
+                        <p className="text-[#525866]">Plan {s.plan_code.toUpperCase()} · Estado: {s.status} · {s.rating_avg.toFixed(1)} ★</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiFetch(`/superadmin/barbershops/${s.id}/status`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ status: s.status === 'active' ? 'suspended' : 'active' }),
+                          });
+                          loadWorkspaceData();
+                        }}
+                        className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
+                      >
+                        {s.status === 'active' ? 'Suspender' : 'Reactivar'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E6E5E1]"><h2 className="font-display font-semibold text-[#121316]">Verificación de Profesionales</h2></div>
+                <div className="divide-y divide-[#F0EFEA]">
+                  {superData.professionals.map((p) => (
+                    <div key={p.id} className="p-4 flex items-center justify-between text-xs">
+                      <div>
+                        <p className="font-semibold text-[#121316]">{p.display_name}</p>
+                        <p className="text-[#525866]">{p.home_base_city} · {p.completed_services_count} cortes</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiFetch(`/superadmin/professionals/${p.id}/verify`, {
+                            method: 'PATCH',
+                            body: JSON.stringify({ isVerified: !p.is_verified }),
+                          });
+                          loadWorkspaceData();
+                        }}
+                        className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                          p.is_verified ? 'bg-emerald-50 text-[#15803D]' : 'bg-[#121316] text-white'
+                        }`}
+                      >
+                        {p.is_verified ? 'Verificado' : 'Verificar'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'super_moderation' && superData && (
+            <div className="space-y-6">
+              <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Reglas de Comisiones Marketplace</h2>
+                {superData.commissions.map((c) => (
+                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-4 py-2 border-b border-[#F0EFEA] text-xs">
+                    <span className="font-medium text-[#121316]">{c.label}</span>
+                    <span className="font-mono-num text-[#525866]">
+                      Cliente nuevo: {c.new_client_percent}% · Recurrente: {c.recurring_client_percent}% · Agenda directa: 0%
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Cola de Moderación ({superData.reports.length})</h2>
+                {superData.reports.length === 0 ? (
+                  <p className="text-xs text-[#525866]">No hay denuncias abiertas.</p>
+                ) : (
+                  superData.reports.map((r) => (
+                    <div key={r.id} className="p-3 bg-[#F8F8F7] rounded-lg flex items-center justify-between gap-3 text-xs">
+                      <div>
+                        <p className="font-medium text-[#121316]">{r.target_type} · {r.reason}</p>
+                        <p className="text-[#525866]">Reportado por {r.reporter_name} · Estado: {r.status}</p>
+                      </div>
+                      {r.status === 'open' && (
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiFetch(`/superadmin/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'hide_target' }) });
+                              loadWorkspaceData();
+                            }}
+                            className="px-2.5 py-1 bg-[#DC2626] text-white rounded cursor-pointer"
+                          >
+                            Ocultar
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await apiFetch(`/superadmin/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'dismiss' }) });
+                              loadWorkspaceData();
+                            }}
+                            className="px-2.5 py-1 border border-[#D8D7D2] rounded cursor-pointer"
+                          >
+                            Descartar
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {section === 'super_smtp' && superData && (
+            <div className="space-y-6">
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
+                <div>
+                  <h2 className="font-display font-semibold text-[#121316]">Variables de Plataforma y Dominio</h2>
+                  <p className="text-xs text-[#525866]">
+                    Configura dominio público, zona horaria, almacenamiento y tiempos de bloqueo directamente desde el panel.
+                  </p>
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Dominio principal (SERVER_DOMAIN)</label>
+                    <input type="text" value={cfgDomain} onChange={(e) => setCfgDomain(e.target.value)} placeholder="amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">URL pública (APP_URL)</label>
+                    <input type="url" value={cfgAppUrl} onChange={(e) => setCfgAppUrl(e.target.value)} placeholder="https://amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Dominio admin (ADMIN_DOMAIN)</label>
+                    <input type="text" value={cfgAdminDomain} onChange={(e) => setCfgAdminDomain(e.target.value)} placeholder="admin.amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Email administrador (ADMIN_EMAIL)</label>
+                    <input type="email" value={cfgAdminEmail} onChange={(e) => setCfgAdminEmail(e.target.value)} placeholder="admin@amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Zona horaria (TZ)</label>
+                    <input type="text" value={cfgTimezone} onChange={(e) => setCfgTimezone(e.target.value)} placeholder="Europe/Madrid" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Moneda</label>
+                    <input type="text" maxLength={3} value={cfgCurrency} onChange={(e) => setCfgCurrency(e.target.value.toUpperCase())} placeholder="EUR" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Almacenamiento multimedia</label>
+                    <select value={cfgStorageDriver} onChange={(e) => setCfgStorageDriver(e.target.value)} className="w-full px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg">
+                      <option value="local">Disco local (/uploads)</option>
+                      <option value="s3">Almacenamiento S3 externo</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Bloqueo temporal cita (min)</label>
+                    <input type="number" min={5} max={60} value={cfgHoldMinutes} onChange={(e) => setCfgHoldMinutes(e.target.value)} className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#F0EFEA]">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        await apiFetch('/superadmin/platform-settings', {
+                          method: 'PUT',
+                          body: JSON.stringify({
+                            serverDomain: cfgDomain,
+                            appUrl: cfgAppUrl,
+                            adminDomain: cfgAdminDomain,
+                            adminEmail: cfgAdminEmail,
+                            defaultTimezone: cfgTimezone,
+                            defaultCurrency: cfgCurrency,
+                            storageDriver: cfgStorageDriver,
+                            reservationHoldMinutes: Number(cfgHoldMinutes),
+                          }),
+                        });
+                        notifyOk('Variables de plataforma guardadas.');
+                        loadWorkspaceData();
+                      } catch (err) {
+                        setErrorMsg((err as Error).message);
+                      }
+                    }}
+                    className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                  >
+                    Guardar variables de plataforma
+                  </button>
+                  <span className="text-xs text-[#525866]">
+                    Las claves privadas de infraestructura permanecen en Secrets / .env del servidor.
+                  </span>
+                </div>
+
+                {superData.envStatus && (
+                  <div className="pt-3 border-t border-[#F0EFEA] grid sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                    {superData.envStatus.map((envItem) => (
+                      <div key={envItem.key} className="p-2.5 bg-[#F8F8F7] border border-[#ECEBE7] rounded-lg text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono-num font-semibold text-[#121316]">{envItem.key}</span>
+                          <span className={envItem.configured ? 'text-[#15803D] font-medium' : 'text-[#9A6B2F]'}>
+                            {envItem.configured ? 'Activo' : 'Opcional'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-[#525866] mt-0.5 truncate">{envItem.displayValue}</p>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-semibold text-[#121316]">Configuración SMTP Externa ({cfgDomain || SERVER_DOMAIN})</h2>
+                    <p className="text-xs text-[#525866]">
+                      Las contraseñas se cifran en servidor con AES-256-GCM y nunca se devuelven en texto plano.
+                    </p>
+                  </div>
+                  {superData.smtp?.hasPassword && (
+                    <span className="text-xs font-medium text-[#15803D]">Contraseña SMTP guardada y cifrada</span>
+                  )}
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Servidor SMTP</label>
+                    <input type="text" value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} placeholder="smtp.tuproveedor.com" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Puerto</label>
+                    <input type="number" value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} placeholder="587" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Cifrado</label>
+                    <select value={smtpEncryption} onChange={(e) => setSmtpEncryption(e.target.value)} className="w-full px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg">
+                      <option value="tls">STARTTLS (587)</option>
+                      <option value="ssl">SSL / TLS (465)</option>
+                      <option value="none">Sin cifrado (25)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Usuario SMTP</label>
+                    <input type="text" value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} placeholder="usuario@tuproveedor.com" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Contraseña SMTP</label>
+                    <input type="password" value={smtpPass} onChange={(e) => setSmtpPass(e.target.value)} placeholder={superData.smtp?.hasPassword ? '•••••••• (dejar vacío para mantener)' : 'Contraseña SMTP'} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Remitente (From)</label>
+                    <input type="email" value={smtpFromAddress} onChange={(e) => setSmtpFromAddress(e.target.value)} placeholder={`no-reply@${SERVER_DOMAIN}`} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Nombre del remitente</label>
+                    <input type="text" value={smtpFromName} onChange={(e) => setSmtpFromName(e.target.value)} placeholder="MYBARBER" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                </div>
+
+                <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#F0EFEA]">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiFetch('/superadmin/smtp', {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          host: smtpHost,
+                          port: Number(smtpPort),
+                          username: smtpUser,
+                          password: smtpPass || undefined,
+                          encryption: smtpEncryption,
+                          fromAddress: smtpFromAddress,
+                          fromName: smtpFromName,
+                        }),
+                      });
+                      setSmtpPass('');
+                      notifyOk('Configuración SMTP guardada cifrada en servidor.');
+                      loadWorkspaceData();
+                    }}
+                    className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                  >
+                    Guardar configuración SMTP
+                  </button>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input type="email" value={smtpTestEmail} onChange={(e) => setSmtpTestEmail(e.target.value)} placeholder="correo-prueba@ejemplo.es" className="px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg" />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const r = await apiFetch<{ message: string }>('/superadmin/smtp/test', {
+                            method: 'POST',
+                            body: JSON.stringify({ toEmail: smtpTestEmail }),
+                          });
+                          notifyOk(r.message);
+                        } catch (err) {
+                          setErrorMsg((err as Error).message);
+                        }
+                      }}
+                      className="px-4 py-2 border border-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
+                    >
+                      Enviar correo de prueba
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display font-semibold text-[#121316]">Plantillas de Correo Transaccional</h3>
+                    <p className="text-xs text-[#525866]">
+                      Variables disponibles: <span className="font-mono-num">{'{{client_name}}, {{booking_code}}, {{service_name}}, {{date_time}}, {{domain}}'}</span>
+                    </p>
+                  </div>
+                  <select
+                    value={selectedTplCode}
+                    onChange={(e) => {
+                      const code = e.target.value;
+                      setSelectedTplCode(code);
+                      const found = superData.emailTemplates?.find((t) => t.code === code);
+                      if (found) {
+                        setTplSubject(found.subject);
+                        setTplBody(found.body);
+                      }
+                    }}
+                    className="px-3 py-1.5 text-xs bg-white border border-[#D8D7D2] rounded-lg"
+                  >
+                    {superData.emailTemplates?.map((t) => (
+                      <option key={t.code} value={t.code}>{t.name}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Asunto del correo</label>
+                    <input type="text" value={tplSubject} onChange={(e) => setTplSubject(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Cuerpo del mensaje</label>
+                    <textarea rows={5} value={tplBody} onChange={(e) => setTplBody(e.target.value)} className="w-full p-3 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiFetch(`/superadmin/email-templates/${selectedTplCode}`, {
+                        method: 'PUT',
+                        body: JSON.stringify({ subject: tplSubject, body: tplBody }),
+                      });
+                      notifyOk('Plantilla de correo actualizada.');
+                      loadWorkspaceData();
+                    }}
+                    className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                  >
+                    Guardar plantilla
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {section === 'super_audit' && superData && (
+            <div className="space-y-6">
+              <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Usuarios y Acceso Delegado Auditado</h2>
+                <input
+                  type="text"
+                  value={impersonateReason}
+                  onChange={(e) => setImpersonateReason(e.target.value)}
+                  placeholder="Motivo obligatorio para acceso delegado (ej. Soporte incidencia reserva MB-849201)"
+                  className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
+                />
+                <div className="divide-y divide-[#F0EFEA] max-h-64 overflow-y-auto">
+                  {superData.users.map((u) => (
+                    <div key={u.id} className="py-2.5 flex items-center justify-between text-xs">
+                      <div>
+                        <span className="font-medium text-[#121316]">{u.full_name}</span> · <span className="text-[#525866]">{u.email} ({u.role})</span>
+                      </div>
+                      {u.role !== 'superadmin' && (
+                        <button type="button" onClick={() => impersonateUser(u.id)} className="text-[#9A6B2F] font-medium hover:underline cursor-pointer">
+                          Entrar como soporte
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">
+                <h2 className="font-display font-semibold text-[#121316]">Registro de Auditoría</h2>
+                <div className="divide-y divide-[#F0EFEA] max-h-64 overflow-y-auto text-xs">
+                  {superData.auditLogs.map((a) => (
+                    <div key={a.id} className="py-2 flex items-center justify-between gap-2">
+                      <span>
+                        <span className="font-mono-num font-semibold text-[#121316]">{a.action}</span> · {a.actor_email || 'sistema'} {a.reason ? `(${a.reason})` : ''}
+                      </span>
+                      <span className="font-mono-num text-[#525866] shrink-0">{new Date(a.created_at).toLocaleString('es-ES')}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

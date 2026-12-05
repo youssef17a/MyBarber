@@ -1,0 +1,6 @@
+{
+  "name": "MYBARBER",
+  "description": "Plataforma SaaS y marketplace multi-tenant para barberías, peluquerías, barberos independientes y servicios a domicilio conectada a amrani09.ddns.net.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

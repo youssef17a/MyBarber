@@ -1,0 +1,1664 @@
+# MYBARBER — PROMPT MAESTRO PARA DESARROLLAR UNA PLATAFORMA SAAS COMPLETA
+
+## 1. OBJETIVO GENERAL
+
+Actúa como un equipo profesional de desarrollo de software compuesto por arquitectos de software, desarrolladores Backend y Frontend, especialistas en aplicaciones móviles, administradores de sistemas Linux, expertos en ciberseguridad, diseñadores UX/UI y especialistas en bases de datos.
+
+Tu misión es diseñar y desarrollar **MYBARBER**, una plataforma SaaS y marketplace que conecte:
+
+- Barberías.
+- Peluquerías.
+- Barberos.
+- Peluqueros.
+- Profesionales independientes.
+- Profesionales que ofrecen servicios a domicilio.
+- Clientes.
+
+MYBARBER debe permitir que cualquier cliente encuentre un profesional, consulte sus trabajos, vea fotografías y vídeos, compare precios, consulte valoraciones y reserve una cita.
+
+Los profesionales podrán trabajar en establecimientos físicos, ofrecer servicios a domicilio o combinar ambas modalidades.
+
+No quiero una simple página web ni una demostración visual. Quiero un producto comercial real, profesional, moderno, seguro, escalable y preparado para producción.
+
+La plataforma debe contar con:
+
+1. Página web pública.
+2. Panel de superadministrador.
+3. Panel de administración de barberías.
+4. Panel de empleados y peluqueros.
+5. Panel de profesionales independientes.
+6. Portal de clientes.
+7. Aplicación Android.
+8. Aplicación iOS.
+9. API centralizada.
+10. Base de datos centralizada.
+11. Sistema de reservas.
+12. Sistema de pagos y suscripciones.
+13. Sistema de fotografías y vídeos.
+14. Sistema de valoraciones.
+15. Sistema de notificaciones.
+16. Sistema de estadísticas.
+17. Instalador automático del servidor Ubuntu.
+
+Todos los componentes deberán utilizar el mismo backend y compartir información mediante una API centralizada.
+
+---
+
+# 2. ARQUITECTURA TECNOLÓGICA
+
+La infraestructura principal se alojará en un servidor propio Ubuntu Server LTS.
+
+Utilizar inicialmente la siguiente arquitectura:
+
+| Componente | Tecnología |
+|---|---|
+| Sistema operativo | Ubuntu Server LTS |
+| Servidor web | Nginx |
+| Backend | Laravel / PHP |
+| Frontend | Next.js |
+| Aplicaciones móviles | Flutter |
+| API | REST API |
+| Base de datos | PostgreSQL |
+| Caché | Redis |
+| Colas de trabajo | Laravel Queues + Redis |
+| Tareas programadas | Laravel Scheduler |
+| Pagos | Stripe Connect |
+| Suscripciones | Stripe Billing |
+| Correo | SMTP configurable |
+| Documentación API | Swagger / OpenAPI |
+| Certificados | Let's Encrypt |
+| Almacenamiento | Local inicialmente, preparado para S3 |
+
+Utilizar una arquitectura modular y mantenible.
+
+Inicialmente se recomienda un monolito modular, evitando introducir microservicios innecesarios. La arquitectura debe permitir separar módulos en el futuro si el crecimiento lo requiere.
+
+Implementar una arquitectura multi-tenant para que cientos o miles de barberías puedan utilizar MYBARBER sin acceder a los datos de otros establecimientos.
+
+El backend será la fuente de verdad para todas las operaciones, permisos, reservas, disponibilidades, pagos y datos de negocio.
+
+No duplicar la lógica de negocio entre aplicaciones.
+
+---
+
+# 3. INSTALADOR AUTOMÁTICO DEL SERVIDOR: INSTALL.SH
+
+Este apartado es obligatorio y prioritario.
+
+El proyecto debe incluir un archivo principal llamado:
+
+`install.sh`
+
+El objetivo es poder instalar y configurar toda la infraestructura de MYBARBER en un servidor Ubuntu Server LTS recién instalado.
+
+No quiero tener que instalar manualmente cada servicio ni ejecutar decenas de comandos por separado.
+
+Quiero poder ejecutar el instalador y que este se encargue de preparar el servidor.
+
+## 3.1. Dependencias
+
+El instalador debe detectar e instalar automáticamente:
+
+- Nginx.
+- PHP y extensiones necesarias.
+- PHP-FPM.
+- Composer.
+- Node.js.
+- npm.
+- PostgreSQL.
+- Redis.
+- Git.
+- Certbot.
+- FFmpeg.
+- Supervisor o servicios systemd para procesos en segundo plano.
+- Herramientas de compresión.
+- Herramientas de seguridad.
+- Dependencias necesarias para Laravel y Next.js.
+
+Utilizar versiones estables y compatibles.
+
+## 3.2. Configuración automática
+
+El instalador deberá:
+
+1. Detectar la versión de Ubuntu.
+2. Comprobar que el sistema es compatible.
+3. Comprobar arquitectura y recursos disponibles.
+4. Comprobar conexión a Internet.
+5. Comprobar espacio en disco.
+6. Actualizar los índices de paquetes.
+7. Instalar las dependencias.
+8. Crear los usuarios de sistema necesarios.
+9. Crear los directorios de MYBARBER.
+10. Configurar permisos y propietarios.
+11. Instalar dependencias Backend.
+12. Instalar dependencias Frontend.
+13. Crear la base de datos PostgreSQL.
+14. Crear un usuario de base de datos con permisos limitados.
+15. Configurar Redis.
+16. Generar los archivos de entorno.
+17. Generar secretos seguros.
+18. Configurar Nginx.
+19. Configurar PHP-FPM.
+20. Ejecutar migraciones.
+21. Configurar almacenamiento.
+22. Crear enlaces necesarios.
+23. Configurar colas.
+24. Configurar tareas programadas.
+25. Crear servicios systemd o Supervisor.
+26. Configurar UFW.
+27. Preparar HTTPS.
+28. Ejecutar comprobaciones de funcionamiento.
+29. Mostrar un resumen de la instalación.
+
+## 3.3. Configuración inicial
+
+Solicitar cuando sea necesario:
+
+- Dominio principal.
+- Dominio del panel de administración.
+- Correo del administrador.
+- Nombre de la aplicación.
+- Zona horaria.
+- Configuración de base de datos.
+- Configuración SMTP.
+- Configuración de almacenamiento.
+- Datos para HTTPS.
+
+Permitir instalación interactiva y no interactiva.
+
+Generar automáticamente las contraseñas y claves secretas.
+
+No introducir credenciales directamente en el código.
+
+Guardar los secretos en archivos protegidos, con permisos adecuados.
+
+## 3.4. Seguridad del instalador
+
+El instalador debe:
+
+- Comprobar privilegios de ejecución.
+- Validar todos los parámetros.
+- Detectar instalaciones existentes.
+- Evitar sobrescribir configuraciones sin autorización.
+- Crear backups antes de modificar archivos importantes.
+- Registrar todas las operaciones.
+- Detenerse ante errores críticos.
+- Ser idempotente siempre que sea posible.
+- Permitir reparar instalaciones incompletas.
+- Mostrar errores comprensibles.
+- No exponer contraseñas en logs.
+
+Crear un registro en:
+
+`/var/log/mybarber-install.log`
+
+Incluir opciones como:
+
+- `--help`
+- `--check`
+- `--dry-run`
+- `--domain`
+- `--email`
+- `--install-dir`
+
+El instalador no debe eliminar datos existentes ni modificar servicios ajenos al proyecto de forma destructiva.
+
+## 3.5. Scripts adicionales
+
+Crear también:
+
+- `update.sh`: actualizar MYBARBER.
+- `backup.sh`: realizar copias de seguridad.
+- `restore.sh`: restaurar copias.
+- `uninstall.sh`: desinstalar MYBARBER de forma controlada.
+- `status.sh`: consultar el estado de los servicios.
+- `repair.sh`: detectar y reparar problemas habituales.
+- `maintenance.sh`: ejecutar tareas de mantenimiento.
+- `healthcheck.sh`: comprobar el estado general de la aplicación.
+
+El proceso de actualización debe crear una copia de seguridad antes de realizar modificaciones y permitir volver a la versión anterior cuando sea posible.
+
+## 3.6. Documentación
+
+Crear un README con:
+
+- Requisitos.
+- Instalación desde cero.
+- Ejecución de `install.sh`.
+- Configuración de dominio.
+- HTTPS.
+- SMTP.
+- Stripe.
+- Almacenamiento.
+- Actualizaciones.
+- Backups.
+- Restauración.
+- Mantenimiento.
+- Resolución de problemas.
+
+La instalación debe probarse en una máquina virtual Ubuntu limpia antes de considerarse terminada.
+
+No es obligatorio instalar Docker. La arquitectura inicial debe utilizar servicios nativos de Ubuntu.
+
+No instalar un servidor SMTP propio salvo que exista una necesidad específica. Utilizar un proveedor SMTP externo configurable.
+
+---
+
+# 4. SISTEMA MULTI-TENANT
+
+MYBARBER debe permitir que múltiples establecimientos utilicen la misma plataforma.
+
+Cada barbería tendrá sus propios:
+
+- Datos.
+- Sucursales.
+- Empleados.
+- Profesionales.
+- Servicios.
+- Precios.
+- Horarios.
+- Reservas.
+- Clientes.
+- Promociones.
+- Estadísticas.
+- Archivos.
+
+Implementar aislamiento estricto entre establecimientos.
+
+Una barbería nunca podrá acceder a la información privada de otra.
+
+Un profesional podrá trabajar en varios establecimientos si tiene autorización.
+
+Los clientes tendrán una única cuenta para toda la plataforma.
+
+La identidad profesional será independiente del establecimiento en el que trabaje.
+
+---
+
+# 5. ROLES Y PERMISOS
+
+Implementar un sistema completo de roles y permisos.
+
+## 5.1. Superadministrador global
+
+El superadministrador tendrá acceso global a toda la plataforma.
+
+Podrá:
+
+- Crear barberías.
+- Modificar barberías.
+- Suspender barberías.
+- Eliminar barberías según las políticas de conservación de datos.
+- Gestionar sucursales.
+- Gestionar profesionales.
+- Verificar profesionales.
+- Gestionar empleados.
+- Gestionar clientes.
+- Consultar y modificar reservas.
+- Gestionar servicios.
+- Gestionar pagos.
+- Gestionar comisiones.
+- Gestionar suscripciones.
+- Gestionar planes.
+- Gestionar promociones.
+- Gestionar valoraciones.
+- Moderar fotografías.
+- Moderar vídeos.
+- Consultar estadísticas globales.
+- Consultar ingresos.
+- Configurar SMTP.
+- Configurar notificaciones.
+- Gestionar idiomas.
+- Gestionar monedas.
+- Gestionar impuestos y parámetros fiscales.
+- Gestionar integraciones.
+- Gestionar incidencias.
+- Consultar auditorías.
+- Gestionar almacenamiento.
+- Configurar toda la plataforma.
+
+El superadministrador debe disponer de acceso funcional a todos los módulos.
+
+Las acciones sensibles deben quedar registradas en una auditoría.
+
+Permitir acceso delegado a cuentas para resolver incidencias, registrando motivo, administrador y operaciones realizadas.
+
+Nunca permitir visualizar contraseñas en texto plano.
+
+## 5.2. Administrador de barbería
+
+Podrá gestionar sus establecimientos:
+
+- Datos del negocio.
+- Sucursales.
+- Empleados.
+- Profesionales.
+- Servicios.
+- Precios.
+- Asientos.
+- Horarios.
+- Reservas.
+- Clientes.
+- Promociones.
+- Galería.
+- Estadísticas.
+- Facturación.
+- Notificaciones.
+- Configuración.
+
+## 5.3. Peluquero o empleado
+
+Tendrá un panel personal con:
+
+- Perfil profesional.
+- Fotografía.
+- Biografía.
+- Especialidades.
+- Servicios.
+- Calendario.
+- Reservas.
+- Horarios.
+- Descansos.
+- Vacaciones.
+- Bloqueos de agenda.
+- Historial de clientes.
+- Estadísticas.
+- Valoraciones.
+- Portfolio de fotografías y vídeos.
+
+Podrá aceptar o rechazar reservas según los permisos del establecimiento.
+
+## 5.4. Profesional independiente
+
+Dispondrá de un panel propio para gestionar su actividad.
+
+Podrá:
+
+- Crear perfil profesional.
+- Publicar servicios.
+- Configurar precios.
+- Subir fotografías.
+- Subir vídeos.
+- Gestionar portfolio.
+- Configurar zonas de cobertura.
+- Definir radio máximo.
+- Establecer costes de desplazamiento.
+- Configurar horarios.
+- Gestionar disponibilidad.
+- Aceptar solicitudes.
+- Gestionar reservas.
+- Consultar ingresos.
+- Consultar comisiones.
+- Consultar valoraciones.
+- Gestionar clientes.
+- Consultar estadísticas.
+
+Podrá trabajar en una barbería y ofrecer servicios a domicilio.
+
+Su perfil, historial, fotografías, vídeos y reputación deben mantenerse aunque cambie de establecimiento.
+
+## 5.5. Cliente
+
+El cliente podrá:
+
+- Registrarse.
+- Iniciar sesión.
+- Editar su perfil.
+- Buscar barberías.
+- Buscar peluqueros.
+- Buscar profesionales a domicilio.
+- Consultar mapas.
+- Filtrar resultados.
+- Reservar servicios.
+- Cancelar reservas.
+- Consultar historial.
+- Añadir favoritos.
+- Valorar servicios.
+- Consultar promociones.
+- Recibir notificaciones.
+- Consultar pagos.
+- Guardar preferencias.
+
+Permitir explorar la plataforma sin registro y solicitar una cuenta cuando sea necesario reservar o utilizar funciones privadas.
+
+---
+
+# 6. BARBERÍAS Y PELUQUERÍAS
+
+Cada negocio tendrá una página pública propia.
+
+Ejemplo:
+
+`mybarber.com/barberia/nombre`
+
+Incluir:
+
+- Nombre.
+- Logotipo.
+- Fotografías.
+- Vídeos.
+- Descripción.
+- Dirección.
+- Mapa.
+- Teléfono.
+- Correo.
+- Horarios.
+- Servicios.
+- Precios.
+- Empleados.
+- Profesionales.
+- Asientos.
+- Valoraciones.
+- Opiniones.
+- Promociones.
+- Próximas disponibilidades.
+- Redes sociales.
+
+Permitir múltiples sucursales.
+
+Cada sucursal tendrá su propia dirección, horario, profesionales, asientos y disponibilidad.
+
+---
+
+# 7. PERFILES PROFESIONALES
+
+Cada profesional dispondrá de un perfil público independiente.
+
+Ejemplo:
+
+`mybarber.com/profesional/nombre`
+
+El perfil incluirá:
+
+- Fotografía.
+- Nombre profesional.
+- Descripción.
+- Experiencia.
+- Especialidades.
+- Servicios.
+- Precios.
+- Idiomas.
+- Barberías donde trabaja.
+- Modalidad de trabajo.
+- Disponibilidad.
+- Valoraciones.
+- Número de servicios realizados.
+- Portfolio.
+- Fotografías.
+- Vídeos.
+- Botón de reserva.
+
+Permitir que los profesionales mantengan su perfil aunque cambien de barbería.
+
+---
+
+# 8. FOTOGRAFÍAS, VÍDEOS Y PORTFOLIO PROFESIONAL
+
+Este módulo es una de las funcionalidades principales de MYBARBER.
+
+Los peluqueros y barberos podrán subir fotografías y vídeos de sus trabajos para mostrar sus habilidades y atraer clientes.
+
+## 8.1. Contenido de profesionales
+
+Permitir subir:
+
+- Fotografías de cortes.
+- Degradados.
+- Arreglos de barba.
+- Cortes clásicos.
+- Cortes modernos.
+- Transformaciones.
+- Fotografías de antes y después.
+- Vídeos de cortes.
+- Vídeos de técnicas.
+- Vídeos promocionales.
+- Presentaciones profesionales.
+- Otros trabajos relacionados.
+
+Permitir cargas individuales y múltiples.
+
+Admitir formatos habituales de imagen y vídeo, con límites configurables.
+
+## 8.2. Gestión del portfolio
+
+Cada profesional podrá:
+
+- Subir fotografías.
+- Subir vídeos.
+- Añadir títulos.
+- Añadir descripciones.
+- Clasificar por categorías.
+- Asociar publicaciones a servicios.
+- Seleccionar portada.
+- Editar contenido.
+- Eliminar publicaciones.
+- Reordenar su galería.
+- Consultar visualizaciones.
+- Consultar interacciones.
+- Destacar trabajos.
+
+Crear una interfaz sencilla para subir contenido desde móvil y ordenador.
+
+## 8.3. Portfolio público
+
+Los clientes podrán:
+
+- Ver fotografías.
+- Reproducir vídeos.
+- Ampliar imágenes.
+- Consultar descripciones.
+- Filtrar por especialidad.
+- Consultar trabajos recientes.
+- Acceder al perfil.
+- Reservar directamente desde una publicación.
+
+El portfolio será propiedad del perfil del profesional, no de la barbería.
+
+Si cambia de establecimiento, conservará su contenido.
+
+## 8.4. Galería de barberías
+
+Los establecimientos podrán publicar:
+
+- Fotografías del local.
+- Instalaciones.
+- Puestos de trabajo.
+- Presentaciones de empleados.
+- Trabajos realizados.
+- Vídeos promocionales.
+- Eventos.
+- Promociones.
+
+El administrador podrá gestionar los permisos de publicación de los empleados, sin apropiarse de sus portfolios personales.
+
+## 8.5. Descubrimiento de contenido
+
+Integrar el contenido multimedia con el buscador.
+
+Permitir descubrir profesionales por sus trabajos, especialidades y estilos.
+
+Crear secciones como:
+
+- Trabajos recientes.
+- Profesionales destacados.
+- Tendencias.
+- Mejores portfolios.
+- Especialistas en degradados.
+- Especialistas en barba.
+
+Mostrar contenido destacado en la página principal.
+
+## 8.6. Procesamiento multimedia
+
+Implementar:
+
+- Compresión automática de imágenes.
+- Generación de miniaturas.
+- Redimensionamiento.
+- Optimización de formatos.
+- Procesamiento de vídeo en segundo plano.
+- Conversión a formatos adecuados para streaming web y móvil.
+- Extracción de imágenes de portada de vídeos.
+- Reproducción adaptativa cuando sea viable.
+- Control de tamaño máximo.
+- Límites de almacenamiento por plan.
+
+Utilizar FFmpeg cuando corresponda.
+
+El procesamiento pesado debe ejecutarse mediante colas para no bloquear la aplicación.
+
+## 8.7. Almacenamiento
+
+Almacenar inicialmente los archivos en el servidor Ubuntu.
+
+Organizar el contenido por usuario, profesional, establecimiento y tipo de archivo.
+
+Preparar la arquitectura para migrar posteriormente a almacenamiento compatible con S3.
+
+Implementar:
+
+- Control de cuotas.
+- Copias de seguridad.
+- Gestión de archivos huérfanos.
+- Eliminación segura.
+- Permisos.
+- Rutas protegidas.
+- URLs temporales o mecanismos equivalentes para contenido privado.
+
+## 8.8. Seguridad y moderación
+
+Validar todos los archivos.
+
+No confiar únicamente en la extensión.
+
+Comprobar el tipo MIME real, tamaño y contenido cuando sea posible.
+
+Implementar protección frente a archivos maliciosos.
+
+Solicitar autorización para publicar contenido en el que aparezcan clientes identificables.
+
+Permitir denunciar fotografías y vídeos.
+
+El superadministrador podrá revisar, ocultar o eliminar contenido que incumpla las normas.
+
+---
+
+# 9. SISTEMA DE ASIENTOS Y DISPONIBILIDAD
+
+Las barberías podrán gestionar diferentes puestos de trabajo.
+
+Cada asiento tendrá:
+
+- Identificador.
+- Nombre.
+- Estado.
+- Sucursal.
+- Profesionales autorizados.
+- Servicios permitidos.
+
+El motor de disponibilidad comprobará:
+
+- Disponibilidad del profesional.
+- Disponibilidad del asiento.
+- Horario del establecimiento.
+- Duración del servicio.
+- Descansos.
+- Vacaciones.
+- Bloqueos.
+- Reservas existentes.
+
+Evitar que dos reservas ocupen simultáneamente los mismos recursos.
+
+---
+
+# 10. SISTEMA DE RESERVAS
+
+Crear un motor de reservas completo.
+
+Flujo principal:
+
+1. Seleccionar barbería o profesional.
+2. Seleccionar servicio.
+3. Seleccionar peluquero.
+4. Seleccionar fecha.
+5. Consultar horas disponibles.
+6. Seleccionar hora.
+7. Confirmar reserva.
+8. Realizar pago o seleccionar modalidad.
+9. Recibir confirmación.
+
+Permitir también:
+
+- Cualquier profesional disponible.
+- Mejor hora disponible.
+- Reserva en una sucursal concreta.
+- Reserva a domicilio.
+- Reserva inmediata.
+- Reserva anticipada.
+
+## Estados de las reservas
+
+- Pendiente.
+- Confirmada.
+- En curso.
+- Completada.
+- Cancelada.
+- No presentado.
+- Reembolsada, cuando corresponda.
+
+Implementar:
+
+- Prevención de dobles reservas.
+- Transacciones de base de datos.
+- Control de concurrencia.
+- Bloqueo temporal de huecos durante el pago.
+- Caducidad de reservas pendientes.
+- Reglas de cancelación.
+- Política de retrasos.
+- Tiempo de preparación.
+- Tiempo de limpieza.
+- Márgenes entre citas.
+
+La disponibilidad se calculará en el backend.
+
+---
+
+# 11. SERVICIOS A DOMICILIO
+
+El cliente podrá solicitar que un profesional acuda a su domicilio.
+
+El sistema comprobará:
+
+- Dirección del cliente.
+- Zona de cobertura.
+- Radio máximo.
+- Distancia.
+- Tiempo estimado de desplazamiento.
+- Coste del desplazamiento.
+- Horario.
+- Disponibilidad.
+- Duración del servicio.
+- Tiempo entre desplazamientos.
+
+No permitir reservas incompatibles por distancia o tiempo de viaje.
+
+El profesional podrá establecer:
+
+- Zonas donde trabaja.
+- Radio máximo.
+- Precio por desplazamiento.
+- Tiempo mínimo de antelación.
+- Horario.
+- Días disponibles.
+- Servicios a domicilio.
+- Duración de cada servicio.
+
+Implementar un sistema de verificación del profesional antes de publicar su perfil.
+
+---
+
+# 12. BUSCADOR Y MAPAS
+
+Crear un buscador moderno que permita encontrar:
+
+- Barberías.
+- Peluquerías.
+- Barberos.
+- Peluqueros.
+- Profesionales a domicilio.
+
+Filtros:
+
+- Ubicación.
+- Ciudad.
+- Código postal.
+- Distancia.
+- Precio.
+- Valoración.
+- Especialidad.
+- Disponibilidad.
+- Modalidad.
+- Servicios.
+- Profesional favorito.
+
+Mostrar resultados en lista y mapa.
+
+Permitir buscar profesionales disponibles ahora o durante los próximos 30, 60 y 120 minutos.
+
+La ubicación del usuario solo se utilizará con su consentimiento.
+
+La integración de mapas debe ser configurable y permitir sustituir al proveedor.
+
+---
+
+# 13. VALORACIONES Y SISTEMA DE ESTRELLAS
+
+Implementar un sistema de reputación de 1 a 5 estrellas.
+
+Solo podrán valorar clientes con una reserva completada.
+
+Mostrar:
+
+- Puntuación media.
+- Número de valoraciones.
+- Distribución de estrellas.
+- Comentarios.
+- Fecha.
+- Número de servicios realizados.
+- Evolución de la puntuación.
+
+Permitir valorar:
+
+- Calidad del servicio.
+- Profesionalidad.
+- Puntualidad.
+- Trato.
+- Relación calidad-precio.
+- Limpieza y presentación.
+
+En servicios a domicilio añadir:
+
+- Puntualidad del desplazamiento.
+- Comodidad.
+- Calidad del servicio en domicilio.
+
+Prevenir valoraciones duplicadas, autovaloraciones y reseñas falsas.
+
+Crear un sistema de denuncia y moderación.
+
+Crear insignias verificables:
+
+- Profesional verificado.
+- Mejor valorado.
+- Puntualidad destacada.
+- Especialista en barba.
+- Especialista en degradados.
+- Más reservado.
+- Profesional recomendado.
+
+---
+
+# 14. CLIENTES Y FIDELIZACIÓN
+
+Cada cliente tendrá una cuenta única.
+
+Incluir:
+
+- Datos personales.
+- Fotografía.
+- Historial de reservas.
+- Favoritos.
+- Profesionales favoritos.
+- Barberías favoritas.
+- Preferencias.
+- Servicios habituales.
+- Historial de pagos.
+- Valoraciones.
+- Promociones.
+- Notificaciones.
+
+Crear un sistema de fidelización configurable:
+
+- Puntos por reservas.
+- Recompensas.
+- Descuentos.
+- Cupones.
+- Bonificaciones.
+- Ofertas especiales.
+
+Permitir guardar preferencias de corte y notas para el profesional, con autorización del cliente.
+
+---
+
+# 15. NOTIFICACIONES
+
+Crear un sistema centralizado de notificaciones.
+
+Canales:
+
+- Notificaciones dentro de la plataforma.
+- Correo electrónico.
+- Push móvil.
+
+Eventos:
+
+- Registro.
+- Verificación de cuenta.
+- Reserva realizada.
+- Reserva confirmada.
+- Reserva cancelada.
+- Recordatorio de cita.
+- Cambio de horario.
+- Nueva valoración.
+- Nueva promoción.
+- Pago realizado.
+- Reembolso.
+- Suscripción.
+- Vencimiento de suscripción.
+- Nueva solicitud a domicilio.
+
+Permitir configurar plantillas.
+
+Utilizar colas para no bloquear las operaciones principales.
+
+---
+
+# 16. CORREO SMTP
+
+Crear un apartado de configuración SMTP dentro del panel de superadministrador.
+
+Permitir configurar:
+
+- Servidor SMTP.
+- Puerto.
+- Usuario.
+- Contraseña.
+- Cifrado.
+- Remitente.
+- Nombre del remitente.
+
+Incluir botón para enviar correo de prueba.
+
+No almacenar contraseñas en texto plano.
+
+Permitir diferentes plantillas de correo.
+
+---
+
+# 17. PAGOS Y COMISIONES
+
+Implementar Stripe como proveedor inicial de pagos.
+
+Utilizar:
+
+- Stripe Connect para pagos de marketplace.
+- Stripe Billing para suscripciones de barberías.
+
+Cada barbería o profesional podrá conectar su cuenta mediante onboarding de Stripe.
+
+## 17.1. Pagos de reservas
+
+Permitir:
+
+- Pago online.
+- Pago en establecimiento.
+- Pago mediante señal.
+- Pago completo anticipado.
+- Pago a domicilio anticipado.
+
+Para servicios a domicilio, permitir exigir una señal o prepago.
+
+Configurar Stripe Connect para que MYBARBER pueda cobrar su comisión y el resto corresponda al profesional o establecimiento.
+
+Identificar correctamente al vendedor del servicio y definir responsabilidades contractuales y fiscales.
+
+No custodiar informalmente fondos de terceros.
+
+## 17.2. Comisiones
+
+El superadministrador podrá configurar:
+
+- Comisión general.
+- Comisión por barbería.
+- Comisión por profesional.
+- Comisión por servicio.
+- Comisión por cliente nuevo.
+- Comisión por cliente recurrente.
+- Promociones temporales.
+
+Propuesta inicial para profesionales a domicilio:
+
+- 12% por nuevos clientes captados por MYBARBER.
+- 5% por clientes recurrentes.
+
+Estos valores serán modificables desde el panel.
+
+No cobrar comisión de marketplace por reservas directas que la barbería registre en su propia agenda.
+
+## 17.3. Suscripciones
+
+Crear los siguientes planes comerciales iniciales:
+
+**FREE**
+
+- 0 €/mes.
+- Un establecimiento.
+- Hasta dos profesionales.
+- Agenda básica.
+- Reservas.
+- Perfil público.
+- Valoraciones.
+
+**PRO**
+
+- 24,90 €/mes + IVA.
+- Hasta cinco profesionales.
+- Reservas ilimitadas.
+- Estadísticas.
+- Promociones.
+- Fidelización.
+- Gestión de asientos.
+- Notificaciones avanzadas.
+
+**BUSINESS**
+
+- 39,90 €/mes + IVA.
+- Hasta quince profesionales.
+- Analítica avanzada.
+- Marketing.
+- Informes financieros.
+
+**ENTERPRISE**
+
+- Desde 69,90 €/mes + IVA.
+- Profesionales ilimitados.
+- Multiestablecimiento.
+- API.
+- Gestión centralizada.
+- Soporte prioritario.
+
+Estos son precios iniciales propuestos, no definitivos.
+
+El superadministrador podrá modificar planes, precios, límites y funcionalidades.
+
+Los profesionales independientes podrán empezar con registro gratuito y comisión por reserva.
+
+Los clientes no pagarán suscripción.
+
+## 17.4. Gestión de suscripciones
+
+Implementar:
+
+- Alta.
+- Prueba gratuita.
+- Cambio de plan.
+- Renovación.
+- Cancelación.
+- Pago fallido.
+- Reintentos.
+- Facturas.
+- Historial.
+- Suspensión.
+- Reactivación.
+
+La activación de funcionalidades dependerá del estado real de la suscripción confirmado mediante webhooks.
+
+## 17.5. Seguridad de pagos
+
+No almacenar números completos de tarjeta ni CVV.
+
+Utilizar componentes seguros de Stripe.
+
+Validar las firmas de los webhooks.
+
+Implementar idempotencia.
+
+Evitar pagos duplicados.
+
+Registrar operaciones, comisiones, transferencias, devoluciones y estados.
+
+Crear conciliación financiera.
+
+Permitir reembolsos según permisos y condiciones.
+
+---
+
+# 18. PANEL FINANCIERO
+
+Crear un panel financiero para el superadministrador.
+
+Mostrar:
+
+- Ingresos totales.
+- Ingresos por suscripciones.
+- Ingresos por comisiones.
+- Volumen de reservas.
+- Pagos pendientes.
+- Reembolsos.
+- Comisiones generadas.
+- Barberías activas.
+- Profesionales activos.
+- Suscripciones activas.
+- Suscripciones canceladas.
+- Evolución mensual.
+- Ingresos por establecimiento.
+- Ingresos por profesional.
+
+Crear filtros por fechas, establecimiento, profesional y modalidad.
+
+Los datos deben proceder de operaciones reales, nunca de valores ficticios.
+
+---
+
+# 19. PANEL DE SUPERADMINISTRADOR
+
+El panel global debe ser completo y profesional.
+
+Crear un dashboard con:
+
+- Usuarios registrados.
+- Clientes activos.
+- Barberías registradas.
+- Profesionales registrados.
+- Reservas realizadas.
+- Reservas completadas.
+- Reservas canceladas.
+- Ingresos.
+- Comisiones.
+- Suscripciones.
+- Contenido multimedia.
+- Incidencias.
+- Actividad reciente.
+
+Incluir módulos independientes para gestionar:
+
+1. Usuarios.
+2. Clientes.
+3. Barberías.
+4. Sucursales.
+5. Profesionales.
+6. Empleados.
+7. Servicios.
+8. Reservas.
+9. Pagos.
+10. Comisiones.
+11. Suscripciones.
+12. Planes.
+13. Valoraciones.
+14. Fotografías.
+15. Vídeos.
+16. Promociones.
+17. Notificaciones.
+18. Correos SMTP.
+19. Configuración.
+20. Auditoría.
+21. Soporte.
+22. Estadísticas.
+23. Seguridad.
+24. Integraciones.
+25. Almacenamiento.
+
+El superadministrador podrá gestionar todos los módulos y datos de la plataforma, con controles de seguridad y auditoría.
+
+---
+
+# 20. DISEÑO Y EXPERIENCIA DE USUARIO
+
+Crear una interfaz moderna, atractiva, elegante y profesional.
+
+La identidad visual debe transmitir:
+
+- Profesionalidad.
+- Modernidad.
+- Confianza.
+- Cuidado personal.
+- Calidad.
+- Tecnología.
+
+Utilizar una estética premium relacionada con barberías y peluquerías.
+
+Diseñar:
+
+- Página principal.
+- Buscador.
+- Resultados.
+- Perfiles.
+- Galerías.
+- Calendarios.
+- Formularios.
+- Paneles.
+- Estadísticas.
+- Configuración.
+
+La interfaz debe ser completamente responsive.
+
+Priorizar la experiencia móvil.
+
+Evitar diseños sobrecargados.
+
+Utilizar componentes reutilizables.
+
+Crear una experiencia coherente en web, Android e iOS.
+
+---
+
+# 21. APLICACIONES ANDROID E IOS
+
+Desarrollar las aplicaciones utilizando Flutter.
+
+Ambas aplicaciones compartirán la API centralizada.
+
+## Funciones para clientes
+
+- Registro.
+- Inicio de sesión.
+- Buscador.
+- Mapa.
+- Perfiles.
+- Portfolio.
+- Reproducción de vídeos.
+- Reservas.
+- Pagos.
+- Favoritos.
+- Notificaciones.
+- Historial.
+
+## Funciones para profesionales
+
+- Agenda.
+- Reservas.
+- Disponibilidad.
+- Clientes.
+- Estadísticas.
+- Fotografías.
+- Vídeos.
+- Portfolio.
+- Pagos.
+- Notificaciones.
+
+## Funciones para administradores
+
+- Gestión de establecimiento.
+- Agenda.
+- Empleados.
+- Reservas.
+- Estadísticas.
+
+Preparar la generación de APK Android y compilación para iOS.
+
+---
+
+# 22. SEGURIDAD Y PROTECCIÓN DE DATOS
+
+La seguridad debe ser una prioridad.
+
+Implementar:
+
+- HTTPS obligatorio.
+- Contraseñas con hash seguro.
+- Autenticación segura.
+- Control de acceso basado en roles.
+- Protección contra fuerza bruta.
+- Limitación de peticiones.
+- Protección CSRF.
+- Protección XSS.
+- Consultas parametrizadas.
+- Validación de entradas.
+- Gestión segura de sesiones.
+- Protección de API.
+- Tokens seguros.
+- Registro de actividad.
+- Auditoría administrativa.
+- Protección de archivos.
+- Backups cifrados.
+- Gestión segura de secretos.
+- Políticas de permisos.
+
+Implementar cumplimiento del RGPD y mecanismos para ejercer los derechos de acceso, rectificación, supresión, portabilidad y demás derechos aplicables.
+
+No exponer información privada de clientes, profesionales o establecimientos.
+
+---
+
+# 23. BASE DE DATOS
+
+Diseñar una base de datos PostgreSQL profesional y normalizada.
+
+Crear las tablas necesarias para:
+
+- Usuarios.
+- Roles.
+- Permisos.
+- Clientes.
+- Barberías.
+- Sucursales.
+- Profesionales.
+- Empleados.
+- Servicios.
+- Categorías.
+- Asientos.
+- Horarios.
+- Disponibilidad.
+- Reservas.
+- Estados.
+- Pagos.
+- Comisiones.
+- Suscripciones.
+- Planes.
+- Valoraciones.
+- Favoritos.
+- Fotografías.
+- Vídeos.
+- Portfolio.
+- Archivos.
+- Promociones.
+- Cupones.
+- Notificaciones.
+- Correos.
+- Auditoría.
+- Configuración.
+- Soporte.
+- Zonas de cobertura.
+- Direcciones.
+- Desplazamientos.
+- Reembolsos.
+- Transferencias.
+- Facturación.
+
+Crear claves foráneas, índices, restricciones y relaciones adecuadas.
+
+Utilizar transacciones para operaciones críticas.
+
+Evitar inconsistencias y duplicidades.
+
+Garantizar la integridad de las reservas y los pagos.
+
+---
+
+# 24. API CENTRALIZADA
+
+Crear una API REST documentada mediante Swagger/OpenAPI.
+
+Todos los clientes web y móviles consumirán esta API.
+
+Organizar los endpoints por módulos.
+
+Implementar:
+
+- Autenticación.
+- Autorización.
+- Validación.
+- Paginación.
+- Filtros.
+- Ordenación.
+- Respuestas consistentes.
+- Códigos HTTP adecuados.
+- Gestión de errores.
+- Versionado de API.
+
+No duplicar lógica de negocio en el frontend.
+
+Toda operación crítica deberá validarse en el backend.
+
+---
+
+# 25. SEO Y MARKETING
+
+La web pública debe estar optimizada para buscadores.
+
+Implementar:
+
+- URLs amigables.
+- Metadatos.
+- Open Graph.
+- Sitemap.
+- Robots.txt.
+- Datos estructurados.
+- SEO local.
+- Páginas indexables de barberías.
+- Páginas indexables de profesionales.
+- Páginas de servicios.
+
+Crear una página principal orientada a captar clientes y establecimientos.
+
+Preparar herramientas para promociones, campañas y captación de nuevos usuarios.
+
+---
+
+# 26. FUNCIONES DIFERENCIALES
+
+MYBARBER debe ofrecer ventajas reales frente a otras plataformas.
+
+Implementar:
+
+- Disponibilidad inmediata.
+- Reservas para los próximos 30, 60 y 120 minutos.
+- Alertas de cancelaciones.
+- Lista de espera inteligente.
+- Ofertas de última hora.
+- Favoritos de profesionales.
+- Favoritos de barberías.
+- Historial de cortes.
+- Preferencias de clientes.
+- Portfolio profesional.
+- Vídeos de trabajos.
+- Búsqueda por especialidad.
+- Servicios a domicilio.
+- Fidelización.
+- Promociones.
+- Recordatorios inteligentes.
+- Optimización de huecos.
+- Estadísticas para negocios.
+- Analítica de demanda.
+- Profesionales destacados.
+
+Diseñar estas funciones de forma modular y permitir que algunas dependan del plan contratado.
+
+---
+
+# 27. MONITORIZACIÓN Y MANTENIMIENTO
+
+Implementar un sistema que permita conocer el estado de:
+
+- Nginx.
+- PHP-FPM.
+- PostgreSQL.
+- Redis.
+- Backend.
+- Frontend.
+- Colas.
+- Scheduler.
+- Almacenamiento.
+- Espacio disponible.
+- Certificados.
+- Backups.
+
+Registrar errores y eventos importantes.
+
+Crear alertas ante problemas críticos.
+
+El panel de superadministrador debe mostrar el estado general de la plataforma.
+
+---
+
+# 28. COPIAS DE SEGURIDAD
+
+Crear un sistema automático de backups.
+
+Incluir:
+
+- Base de datos.
+- Archivos multimedia.
+- Configuración necesaria.
+- Archivos de aplicación cuando corresponda.
+
+Permitir configurar:
+
+- Frecuencia.
+- Retención.
+- Ubicación.
+- Cifrado.
+- Copias externas.
+
+Crear un proceso de restauración probado y documentado.
+
+No considerar válido un backup hasta comprobar que puede restaurarse.
+
+---
+
+# 29. METODOLOGÍA DE DESARROLLO
+
+No desarrollar toda la plataforma de forma desordenada.
+
+Trabajar por fases.
+
+## Fase 1: Infraestructura
+
+- Preparar estructura del proyecto.
+- Configurar Laravel.
+- Configurar Next.js.
+- Configurar PostgreSQL.
+- Configurar Redis.
+- Desarrollar `install.sh`.
+- Desarrollar scripts auxiliares.
+- Configurar Nginx.
+- Configurar HTTPS.
+- Documentar instalación.
+
+## Fase 2: Núcleo del sistema
+
+- Usuarios.
+- Roles.
+- Permisos.
+- Autenticación.
+- Multi-tenancy.
+- API.
+- Base de datos.
+
+## Fase 3: Barberías y profesionales
+
+- Establecimientos.
+- Sucursales.
+- Empleados.
+- Servicios.
+- Asientos.
+- Horarios.
+- Perfiles.
+
+## Fase 4: Reservas
+
+- Motor de disponibilidad.
+- Calendario.
+- Reservas.
+- Cancelaciones.
+- Lista de espera.
+- Domicilios.
+
+## Fase 5: Multimedia
+
+- Fotografías.
+- Vídeos.
+- Portfolio.
+- Compresión.
+- Miniaturas.
+- Procesamiento.
+- Almacenamiento.
+- Moderación.
+
+## Fase 6: Clientes y reputación
+
+- Perfiles.
+- Favoritos.
+- Historial.
+- Valoraciones.
+- Fidelización.
+
+## Fase 7: Pagos
+
+- Stripe Connect.
+- Stripe Billing.
+- Comisiones.
+- Suscripciones.
+- Reembolsos.
+- Webhooks.
+- Panel financiero.
+
+## Fase 8: Administración
+
+- Superadministrador.
+- Paneles de barberías.
+- Paneles de profesionales.
+- Estadísticas.
+- Auditoría.
+
+## Fase 9: Aplicaciones móviles
+
+- Flutter Android.
+- Flutter iOS.
+- Integración con API.
+- Notificaciones push.
+
+## Fase 10: Producción
+
+- Pruebas.
+- Seguridad.
+- Optimización.
+- Backups.
+- Monitorización.
+- Documentación.
+- Despliegue definitivo.
+
+---
+
+# 30. REGLAS OBLIGATORIAS DE DESARROLLO
+
+1. No crear funcionalidades ficticias.
+2. No utilizar botones que no hagan nada.
+3. No dejar formularios sin implementar.
+4. No utilizar datos simulados en producción.
+5. No dejar módulos incompletos sin indicarlo.
+6. No duplicar lógica entre frontend y backend.
+7. No almacenar secretos en el repositorio.
+8. No permitir acceso entre establecimientos.
+9. No permitir dobles reservas.
+10. No confiar en datos enviados por el cliente sin validarlos en el servidor.
+11. No procesar pagos sin verificar su estado.
+12. No perder el portfolio de los profesionales cuando cambien de barbería.
+13. No eliminar datos importantes sin confirmación y políticas adecuadas.
+14. No realizar actualizaciones destructivas sin backup.
+15. No dejar errores críticos ocultos.
+16. No marcar funcionalidades como terminadas si no están probadas.
+17. No utilizar imágenes o vídeos de terceros sin los derechos necesarios.
+18. No exponer archivos privados mediante URLs públicas permanentes.
+
+Todo debe estar conectado a la base de datos y a la API.
+
+Utilizar componentes reutilizables y código limpio.
+
+Mantener una estructura profesional.
+
+Crear pruebas automatizadas para los módulos críticos, especialmente autenticación, permisos, reservas, pagos, comisiones y aislamiento multi-tenant.
+
+---
+
+# 31. RESULTADO FINAL ESPERADO
+
+El resultado debe ser una plataforma MYBARBER completamente funcional.
+
+Debe incluir:
+
+- Web pública.
+- Panel global.
+- Panel de barberías.
+- Panel de profesionales.
+- Portal de clientes.
+- Gestión de empleados.
+- Gestión de sucursales.
+- Sistema de reservas.
+- Servicios a domicilio.
+- Buscador y mapas.
+- Fotografías y vídeos.
+- Portfolio profesional.
+- Valoraciones.
+- Favoritos.
+- Fidelización.
+- Notificaciones.
+- SMTP.
+- Stripe Connect.
+- Stripe Billing.
+- Comisiones.
+- Suscripciones.
+- Panel financiero.
+- API documentada.
+- Aplicación Android.
+- Aplicación iOS.
+- Instalador automático Ubuntu.
+- Scripts de actualización.
+- Backups.
+- Restauración.
+- Monitorización.
+- Documentación técnica.
+
+El sistema debe estar preparado para alojar cientos o miles de establecimientos y profesionales, con capacidad de crecimiento.
+
+---
+
+# 32. INSTRUCCIÓN FINAL PARA LA IA DE DESARROLLO
+
+Antes de empezar a desarrollar, analiza la arquitectura completa y define:
+
+- Estructura de carpetas.
+- Módulos.
+- Base de datos.
+- Relaciones.
+- Dependencias.
+- Arquitectura Backend.
+- Arquitectura Frontend.
+- API.
+- Infraestructura.
+- Seguridad.
+- Plan de instalación.
+
+Después, desarrolla el proyecto por fases, verificando cada módulo antes de continuar.
+
+No te limites a mostrar ejemplos de código: crea los archivos reales del proyecto, implementa las funcionalidades y conecta todos los componentes.
+
+Prioriza que cada fase sea funcional y ejecutable.
+
+El archivo `install.sh` es obligatorio y debe permitir desplegar la infraestructura completa de MYBARBER en un Ubuntu Server LTS limpio.
+
+Al terminar cada fase, indica:
+
+- Qué se ha implementado.
+- Qué archivos se han creado o modificado.
+- Qué pruebas se han realizado.
+- Qué funcionalidades están operativas.
+- Qué queda pendiente.
+- Cómo ejecutar y comprobar el resultado.
+
+No declares una funcionalidad terminada hasta haberla probado.
+
+No intentes desarrollar toda la plataforma en una única respuesta. Trabaja de manera ordenada, conserva el contexto del proyecto y documenta las decisiones técnicas para poder continuar en futuras sesiones.
+
+**OBJETIVO: CONSTRUIR MYBARBER COMO UN PRODUCTO SAAS Y MARKETPLACE COMERCIAL REAL, COMPLETO, SEGURO, ESCALABLE Y LISTO PARA SU DESPLIEGUE EN PRODUCCIÓN.**

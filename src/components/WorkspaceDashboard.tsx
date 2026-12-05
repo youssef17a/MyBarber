@@ -123,6 +123,9 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
   const [tplSubject, setTplSubject] = useState('');
   const [tplBody, setTplBody] = useState('');
   const [impersonateReason, setImpersonateReason] = useState('');
+  const [tenantFilter, setTenantFilter] = useState('');
+  const [userFilter, setUserFilter] = useState('');
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
 
   const loadWorkspaceData = async () => {
     setErrorMsg('');
@@ -454,7 +457,9 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
             <p className="text-xs text-[#525866]">
               Mi Panel / <span className="text-[#121316] font-medium">{menuItems.find((m) => m.id === section)?.label}</span>
             </p>
-            <span className="text-xs font-mono-num text-[#525866]">Servidor: {SERVER_DOMAIN}</span>
+            {user.role === 'superadmin' && (
+              <span className="text-xs font-mono-num text-[#525866]">Servidor: {SERVER_DOMAIN}</span>
+            )}
           </div>
 
           {statusMsg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-[#15803D] text-xs font-medium rounded-lg">{statusMsg}</div>}
@@ -906,59 +911,172 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
 
           {section === 'super_tenants' && superData && (
             <div className="space-y-6">
+              <div className="bg-white border border-[#E6E5E1] rounded-xl p-4">
+                <input
+                  type="text"
+                  value={tenantFilter}
+                  onChange={(e) => setTenantFilter(e.target.value)}
+                  placeholder="Buscar barbería o profesional por nombre o ciudad..."
+                  className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
+                />
+              </div>
+
               <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E6E5E1]"><h2 className="font-display font-semibold text-[#121316]">Barberías Registradas</h2></div>
+                <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
+                  <h2 className="font-display font-semibold text-[#121316]">Barberías y Comercios ({superData.barbershops.length})</h2>
+                </div>
                 <div className="divide-y divide-[#F0EFEA]">
-                  {superData.barbershops.map((s) => (
-                    <div key={s.id} className="p-4 flex items-center justify-between text-xs">
-                      <div>
-                        <p className="font-semibold text-[#121316]">{s.name}</p>
-                        <p className="text-[#525866]">Plan {s.plan_code.toUpperCase()} · Estado: {s.status} · {s.rating_avg.toFixed(1)} ★</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiFetch(`/superadmin/barbershops/${s.id}/status`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ status: s.status === 'active' ? 'suspended' : 'active' }),
-                          });
-                          loadWorkspaceData();
-                        }}
-                        className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
-                      >
-                        {s.status === 'active' ? 'Suspender' : 'Reactivar'}
-                      </button>
-                    </div>
-                  ))}
+                  {superData.barbershops
+                    .filter((s) => !tenantFilter.trim() || `${s.name} ${s.slug} ${s.status}`.toLowerCase().includes(tenantFilter.trim().toLowerCase()))
+                    .map((s) => {
+                      const delKey = `shop:${s.id}`;
+                      return (
+                        <div key={s.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div>
+                            <p className="font-semibold text-[#121316]">{s.name}</p>
+                            <p className="text-[#525866]">
+                              Plan {s.plan_code.toUpperCase()} · Estado:{' '}
+                              <span className={s.status === 'active' ? 'text-[#15803D] font-medium' : 'text-[#DC2626] font-medium'}>
+                                {s.status === 'active' ? 'Activo' : 'Suspendido'}
+                              </span>{' '}
+                              · {s.rating_avg.toFixed(1)} ★
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await apiFetch(`/superadmin/barbershops/${s.id}/status`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ status: s.status === 'active' ? 'suspended' : 'active' }),
+                                  });
+                                  notifyOk(`Comercio "${s.name}" ${s.status === 'active' ? 'suspendido' : 'reactivado'}.`);
+                                  loadWorkspaceData();
+                                } catch (err) {
+                                  setErrorMsg((err as Error).message);
+                                }
+                              }}
+                              className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
+                            >
+                              {s.status === 'active' ? 'Suspender' : 'Reactivar'}
+                            </button>
+
+                            {confirmDeleteKey === delKey ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await apiFetch(`/superadmin/barbershops/${s.id}`, { method: 'DELETE' });
+                                      setConfirmDeleteKey(null);
+                                      notifyOk(`Comercio "${s.name}" eliminado permanentemente.`);
+                                      loadWorkspaceData();
+                                    } catch (err) {
+                                      setErrorMsg((err as Error).message);
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 bg-[#DC2626] text-white font-medium rounded-lg cursor-pointer"
+                                >
+                                  Confirmar borrado
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="px-2.5 py-1.5 border border-[#D8D7D2] rounded-lg cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(delKey)}
+                                className="px-3 py-1.5 border border-red-200 text-[#DC2626] rounded-lg hover:bg-red-50 cursor-pointer"
+                              >
+                                Eliminar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
 
               <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E6E5E1]"><h2 className="font-display font-semibold text-[#121316]">Verificación de Profesionales</h2></div>
+                <div className="px-5 py-4 border-b border-[#E6E5E1]"><h2 className="font-display font-semibold text-[#121316]">Profesionales ({superData.professionals.length})</h2></div>
                 <div className="divide-y divide-[#F0EFEA]">
-                  {superData.professionals.map((p) => (
-                    <div key={p.id} className="p-4 flex items-center justify-between text-xs">
-                      <div>
-                        <p className="font-semibold text-[#121316]">{p.display_name}</p>
-                        <p className="text-[#525866]">{p.home_base_city} · {p.completed_services_count} cortes</p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          await apiFetch(`/superadmin/professionals/${p.id}/verify`, {
-                            method: 'PATCH',
-                            body: JSON.stringify({ isVerified: !p.is_verified }),
-                          });
-                          loadWorkspaceData();
-                        }}
-                        className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
-                          p.is_verified ? 'bg-emerald-50 text-[#15803D]' : 'bg-[#121316] text-white'
-                        }`}
-                      >
-                        {p.is_verified ? 'Verificado' : 'Verificar'}
-                      </button>
-                    </div>
-                  ))}
+                  {superData.professionals
+                    .filter((p) => !tenantFilter.trim() || `${p.display_name} ${p.home_base_city}`.toLowerCase().includes(tenantFilter.trim().toLowerCase()))
+                    .map((p) => {
+                      const delKey = `pro:${p.id}`;
+                      return (
+                        <div key={p.id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div>
+                            <p className="font-semibold text-[#121316]">{p.display_name}</p>
+                            <p className="text-[#525866]">{p.home_base_city} · {p.completed_services_count} cortes</p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  await apiFetch(`/superadmin/professionals/${p.id}/verify`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ isVerified: !p.is_verified }),
+                                  });
+                                  loadWorkspaceData();
+                                } catch (err) {
+                                  setErrorMsg((err as Error).message);
+                                }
+                              }}
+                              className={`px-3 py-1.5 rounded-lg font-medium cursor-pointer ${
+                                p.is_verified ? 'bg-emerald-50 text-[#15803D]' : 'bg-[#121316] text-white'
+                              }`}
+                            >
+                              {p.is_verified ? 'Verificado' : 'Verificar'}
+                            </button>
+
+                            {confirmDeleteKey === delKey ? (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await apiFetch(`/superadmin/professionals/${p.id}`, { method: 'DELETE' });
+                                      setConfirmDeleteKey(null);
+                                      notifyOk(`Profesional "${p.display_name}" eliminado.`);
+                                      loadWorkspaceData();
+                                    } catch (err) {
+                                      setErrorMsg((err as Error).message);
+                                    }
+                                  }}
+                                  className="px-3 py-1.5 bg-[#DC2626] text-white font-medium rounded-lg cursor-pointer"
+                                >
+                                  Confirmar borrado
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(null)}
+                                  className="px-2.5 py-1.5 border border-[#D8D7D2] rounded-lg cursor-pointer"
+                                >
+                                  Cancelar
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteKey(delKey)}
+                                className="px-3 py-1.5 border border-red-200 text-[#DC2626] rounded-lg hover:bg-red-50 cursor-pointer"
+                              >
+                                Eliminar
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
             </div>
@@ -1347,27 +1465,106 @@ export function WorkspaceDashboard({ user, onUserUpdate, onExitToPublic }: Works
           {section === 'super_audit' && superData && (
             <div className="space-y-6">
               <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">
-                <h2 className="font-display font-semibold text-[#121316]">Usuarios y Acceso Delegado Auditado</h2>
-                <input
-                  type="text"
-                  value={impersonateReason}
-                  onChange={(e) => setImpersonateReason(e.target.value)}
-                  placeholder="Motivo obligatorio para acceso delegado (ej. Soporte incidencia reserva MB-849201)"
-                  className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
-                />
-                <div className="divide-y divide-[#F0EFEA] max-h-64 overflow-y-auto">
-                  {superData.users.map((u) => (
-                    <div key={u.id} className="py-2.5 flex items-center justify-between text-xs">
-                      <div>
-                        <span className="font-medium text-[#121316]">{u.full_name}</span> · <span className="text-[#525866]">{u.email} ({u.role})</span>
-                      </div>
-                      {u.role !== 'superadmin' && (
-                        <button type="button" onClick={() => impersonateUser(u.id)} className="text-[#9A6B2F] font-medium hover:underline cursor-pointer">
-                          Entrar como soporte
-                        </button>
-                      )}
-                    </div>
-                  ))}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-display font-semibold text-[#121316]">Usuarios y Acceso Delegado Auditado ({superData.users.length})</h2>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={userFilter}
+                    onChange={(e) => setUserFilter(e.target.value)}
+                    placeholder="Filtrar personas por nombre, correo o rol..."
+                    className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
+                  />
+                  <input
+                    type="text"
+                    value={impersonateReason}
+                    onChange={(e) => setImpersonateReason(e.target.value)}
+                    placeholder="Motivo si usas 'Entrar como soporte' (ej. Incidencia reserva)"
+                    className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
+                  />
+                </div>
+                <div className="divide-y divide-[#F0EFEA] max-h-96 overflow-y-auto">
+                  {superData.users
+                    .filter((u) => !userFilter.trim() || `${u.full_name} ${u.email} ${u.role}`.toLowerCase().includes(userFilter.trim().toLowerCase()))
+                    .map((u) => {
+                      const delKey = `user:${u.id}`;
+                      return (
+                        <div key={u.id} className="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                          <div>
+                            <span className="font-medium text-[#121316]">{u.full_name}</span> ·{' '}
+                            <span className="text-[#525866]">{u.email} ({u.role})</span> ·{' '}
+                            <span className={u.is_active ? 'text-[#15803D] font-medium' : 'text-[#DC2626] font-medium'}>
+                              {u.is_active ? 'Activo' : 'Suspendido'}
+                            </span>
+                          </div>
+                          {u.role !== 'superadmin' && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => impersonateUser(u.id)}
+                                className="px-2.5 py-1 text-[#9A6B2F] border border-[#E8DFD1] rounded-lg hover:bg-[#FAF7F2] font-medium cursor-pointer"
+                              >
+                                Entrar como soporte
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await apiFetch(`/superadmin/users/${u.id}/status`, {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ isActive: !u.is_active }),
+                                    });
+                                    notifyOk(`Cuenta de ${u.email} ${u.is_active ? 'suspendida' : 'reactivada'}.`);
+                                    loadWorkspaceData();
+                                  } catch (err) {
+                                    setErrorMsg((err as Error).message);
+                                  }
+                                }}
+                                className="px-2.5 py-1 border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
+                              >
+                                {u.is_active ? 'Suspender' : 'Reactivar'}
+                              </button>
+                              {confirmDeleteKey === delKey ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      try {
+                                        await apiFetch(`/superadmin/users/${u.id}`, { method: 'DELETE' });
+                                        setConfirmDeleteKey(null);
+                                        notifyOk(`Usuario "${u.full_name}" eliminado junto con sus datos asociados.`);
+                                        loadWorkspaceData();
+                                      } catch (err) {
+                                        setErrorMsg((err as Error).message);
+                                      }
+                                    }}
+                                    className="px-2.5 py-1 bg-[#DC2626] text-white font-medium rounded-lg cursor-pointer"
+                                  >
+                                    Confirmar borrado
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteKey(null)}
+                                    className="px-2 py-1 border border-[#D8D7D2] rounded-lg cursor-pointer"
+                                  >
+                                    Cancelar
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteKey(delKey)}
+                                  className="px-2.5 py-1 border border-red-200 text-[#DC2626] rounded-lg hover:bg-red-50 cursor-pointer"
+                                >
+                                  Eliminar
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
 

@@ -10,7 +10,6 @@ import { PortfolioView } from './components/PortfolioView';
 import { PlansView } from './components/PlansView';
 import { ApiDocsView } from './components/ApiDocsView';
 import { WorkspaceDashboard } from './components/WorkspaceDashboard';
-import { SERVER_DOMAIN } from './lib/api';
 
 export default function App() {
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
@@ -68,11 +67,10 @@ export default function App() {
         {route.view === 'plans' && (
           <PlansView
             onOpenAuth={() => setAuthOpen(true)}
-            onNavigate={setRoute}
           />
         )}
 
-        {route.view === 'api-docs' && <ApiDocsView />}
+        {route.view === 'api-docs' && user?.role === 'superadmin' && <ApiDocsView />}
 
         {route.view === 'dashboard' && user && (
           <WorkspaceDashboard
@@ -85,11 +83,14 @@ export default function App() {
 
       <footer className="bg-white border-t border-[#E6E5E1] py-8">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#525866]">
-          <p className="font-display font-semibold text-[#121316]">MYBARBER · {SERVER_DOMAIN}</p>
+          <p className="font-display font-semibold text-[#121316]">MYBARBER · Reservas y Barbería</p>
           <div className="flex items-center gap-6">
-            <button type="button" onClick={() => setRoute({ view: 'plans' })} className="hover:text-[#121316] cursor-pointer">Planes SaaS</button>
-            <button type="button" onClick={() => setRoute({ view: 'api-docs' })} className="hover:text-[#121316] cursor-pointer">API OpenAPI</button>
-            <a href="/sitemap.xml" target="_blank" rel="noreferrer" className="hover:text-[#121316]">Sitemap</a>
+            <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'all' })} className="hover:text-[#121316] cursor-pointer">Barberías</button>
+            <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'home' })} className="hover:text-[#121316] cursor-pointer">A domicilio</button>
+            <button type="button" onClick={() => setRoute({ view: 'plans' })} className="hover:text-[#121316] cursor-pointer">Para negocios</button>
+            {user?.role === 'superadmin' && (
+              <button type="button" onClick={() => setRoute({ view: 'api-docs' })} className="hover:text-[#121316] cursor-pointer">API OpenAPI</button>
+            )}
           </div>
           <p>© {new Date().getFullYear()} MYBARBER</p>
         </div>

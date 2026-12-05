@@ -530,8 +530,10 @@ export function createApiRouter() {
       .prepare(
         `SELECT p.*, e.barbershop_id, bs.name as barbershop_name, bs.slug as barbershop_slug
          FROM professionals p
+         JOIN users u ON u.id = p.user_id AND u.is_active = 1
          LEFT JOIN employees e ON e.professional_id = p.id AND e.status = 'active'
-         LEFT JOIN barbershops bs ON bs.id = e.barbershop_id`
+         LEFT JOIN barbershops bs ON bs.id = e.barbershop_id
+         WHERE bs.id IS NULL OR bs.status = 'active'`
       )
       .all() as Array<Record<string, unknown>>;
 
@@ -1880,15 +1882,73 @@ export function createApiRouter() {
     });
   });
 
+  function deleteBarbershopCascade(shopId: string) {
+    db.prepare(
+      `DELETE FROM payments WHERE barbershop_id = ? OR booking_id IN (SELECT id FROM bookings WHERE barbershop_id = ?)`
+    ).run(shopId, shopId);
+    db.prepare(
+      `DELETE FROM reviews WHERE barbershop_id = ? OR booking_id IN (SELECT id FROM bookings WHERE barbershop_id = ?)`
+    ).run(shopId, shopId);
+    db.prepare(
+      `DELETE FROM waitlist_entries WHERE barbershop_id = ? OR service_id IN (SELECT id FROM services WHERE barbershop_id = ?)`
+    ).run(shopId, shopId);
+    db.prepare(`DELETE FROM bookings WHERE barbershop_id = ?`).run(shopId);
+    db.prepare(`DELETE FROM portfolio_items WHERE barbershop_id = ?`).run(shopId);
+    db.prepare(`DELETE FROM favorites WHERE target_type = 'barbershop' AND target_id = ?`).run(shopId);
+    db.prepare(`DELETE FROM barbershops WHERE id = ?`).run(shopId);
+  }
+
+  function deleteProfessionalCascade(proId: string) {
+    db.prepare(
+      `DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE professional_id = ?)`
+    ).run(proId);
+    db.prepare(
+      `DELETE FROM reviews WHERE professional_id = ? OR booking_id IN (SELECT id FROM bookings WHERE professional_id = ?)`
+    ).run(proId, proId);
+    db.prepare(
+      `DELETE FROM waitlist_entries WHERE professional_id = ? OR service_id IN (SELECT id FROM services WHERE professional_id = ?)`
+    ).run(proId, proId);
+    db.prepare(`DELETE FROM bookings WHERE professional_id = ?`).run(proId);
+    db.prepare(`DELETE FROM favorites WHERE target_type = 'professional' AND target_id = ?`).run(proId);
+    db.prepare(`DELETE FROM professionals WHERE id = ?`).run(proId);
+  }
+
   router.patch('/superadmin/barbershops/:id/status', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
     const { status } = req.body as { status?: string };
     if (!status || !['active', 'suspended'].includes(status)) {
       res.status(400).json({ error: 'Estado inválido.' });
       return;
     }
+    const existing = db.prepare('SELECT id, name FROM barbershops WHERE id = ?').get(req.params.id) as
+      | { id: string; name: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Comercio no encontrado.' });
+      return;
+    }
     db.prepare('UPDATE barbershops SET status = ? WHERE id = ?').run(status, req.params.id);
-    logAudit(req.session!.uid, `barbershop_${status}`, 'barbershop', req.params.id, 'Acción de Superadministrador');
+    logAudit(req.session!.uid, `barbershop_${status}`, 'barbershop', req.params.id, `Estado cambiado a ${status} (${existing.name})`);
     res.json({ ok: true });
+  });
+
+  router.delete('/superadmin/barbershops/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT id, name FROM barbershops WHERE id = ?').get(req.params.id) as
+      | { id: string; name: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Comercio no encontrado.' });
+      return;
+    }
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      deleteBarbershopCascade(existing.id);
+      logAudit(req.session!.uid, 'delete_barbershop', 'barbershop', existing.id, `Eliminación directa (${existing.name})`);
+      db.exec('COMMIT');
+      res.json({ ok: true, deletedId: existing.id });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo eliminar la barbería: ${(err as Error).message}` });
+    }
   });
 
   router.patch('/superadmin/professionals/:id/verify', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
@@ -1896,6 +1956,85 @@ export function createApiRouter() {
     db.prepare('UPDATE professionals SET is_verified = ? WHERE id = ?').run(isVerified ? 1 : 0, req.params.id);
     logAudit(req.session!.uid, 'verify_professional', 'professional', req.params.id, null, { isVerified });
     res.json({ ok: true });
+  });
+
+  router.delete('/superadmin/professionals/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT id, display_name FROM professionals WHERE id = ?').get(req.params.id) as
+      | { id: string; display_name: string }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Profesional no encontrado.' });
+      return;
+    }
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      deleteProfessionalCascade(existing.id);
+      logAudit(req.session!.uid, 'delete_professional', 'professional', existing.id, `Eliminación directa (${existing.display_name})`);
+      db.exec('COMMIT');
+      res.json({ ok: true, deletedId: existing.id });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo eliminar el profesional: ${(err as Error).message}` });
+    }
+  });
+
+  router.patch('/superadmin/users/:id/status', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const { isActive } = req.body as { isActive?: boolean };
+    if (typeof isActive !== 'boolean') {
+      res.status(400).json({ error: 'Estado booleano isActive requerido.' });
+      return;
+    }
+    const target = db.prepare('SELECT id, email, role FROM users WHERE id = ?').get(req.params.id) as
+      | { id: string; email: string; role: string }
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: 'Usuario no encontrado.' });
+      return;
+    }
+    if (target.id === req.session!.uid || target.role === 'superadmin') {
+      res.status(403).json({ error: 'No puedes suspender tu propia cuenta ni otro Superadministrador.' });
+      return;
+    }
+    db.prepare('UPDATE users SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, target.id);
+    logAudit(req.session!.uid, isActive ? 'user_reactivated' : 'user_suspended', 'user', target.id, `${target.email}`);
+    res.json({ ok: true });
+  });
+
+  router.delete('/superadmin/users/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const target = db.prepare('SELECT id, email, role, full_name FROM users WHERE id = ?').get(req.params.id) as
+      | { id: string; email: string; role: string; full_name: string }
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: 'Usuario no encontrado.' });
+      return;
+    }
+    if (target.id === req.session!.uid || target.role === 'superadmin') {
+      res.status(403).json({ error: 'No puedes eliminar la cuenta Superadministrador activa.' });
+      return;
+    }
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const ownedShops = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').all(target.id) as Array<{ id: string }>;
+      for (const s of ownedShops) {
+        deleteBarbershopCascade(s.id);
+      }
+      const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(target.id) as { id: string } | undefined;
+      if (pro) {
+        deleteProfessionalCascade(pro.id);
+      }
+      db.prepare(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE client_user_id = ?)`).run(target.id);
+      db.prepare(`DELETE FROM reviews WHERE client_user_id = ? OR booking_id IN (SELECT id FROM bookings WHERE client_user_id = ?)`).run(target.id, target.id);
+      db.prepare(`DELETE FROM waitlist_entries WHERE client_user_id = ?`).run(target.id);
+      db.prepare(`DELETE FROM bookings WHERE client_user_id = ?`).run(target.id);
+      db.prepare(`UPDATE media_reports SET reporter_user_id = NULL WHERE reporter_user_id = ?`).run(target.id);
+      db.prepare(`DELETE FROM users WHERE id = ?`).run(target.id);
+      logAudit(req.session!.uid, 'delete_user', 'user', target.id, `Eliminación directa (${target.email})`);
+      db.exec('COMMIT');
+      res.json({ ok: true, deletedId: target.id });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo eliminar el usuario: ${(err as Error).message}` });
+    }
   });
 
   router.patch('/superadmin/commissions/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {

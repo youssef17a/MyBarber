@@ -1,9 +1,7 @@
 import { Check } from 'lucide-react';
-import { AppRoute } from './Navbar';
 
 interface PlansViewProps {
   onOpenAuth: () => void;
-  onNavigate: (r: AppRoute) => void;
 }
 
 const PLANS = [
@@ -37,11 +35,11 @@ const PLANS = [
     price: '69,90 €',
     cadence: '/mes + IVA',
     limits: 'Sucursales y profesionales ilimitados · 100 GB media',
-    features: ['Multiestablecimiento ilimitado', 'Acceso API dedicada y webhooks', 'Auditoría avanzada y soporte 24/7', 'Despliegue dedicado en servidor propio'],
+    features: ['Multiestablecimiento ilimitado', 'Soporte dedicado multi-marca', 'Auditoría avanzada y soporte 24/7', 'Gestión centralizada de franquicias'],
   },
 ];
 
-export function PlansView({ onOpenAuth, onNavigate }: PlansViewProps) {
+export function PlansView({ onOpenAuth }: PlansViewProps) {
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-12 space-y-12 pb-20">
       <div className="max-w-2xl space-y-3">
@@ -89,17 +87,17 @@ export function PlansView({ onOpenAuth, onNavigate }: PlansViewProps) {
 
       <div className="bg-white border border-[#E6E5E1] rounded-xl p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div className="space-y-1.5">
-          <h2 className="font-display text-xl font-bold text-[#121316]">Despliegue Ubuntu Server LTS incluido</h2>
+          <h2 className="font-display text-xl font-bold text-[#121316]">Gestiona tu agenda sin complicaciones</h2>
           <p className="text-sm text-[#525866]">
-            Configurado para <span className="font-mono-num text-[#121316]">amrani09.ddns.net</span> con instalador automático <span className="font-mono-num">install.sh</span>, Nginx, Let&apos;s Encrypt, PostgreSQL, Redis, backups cifrados y apps Flutter Android/iOS.
+            Registra tu barbería o perfil profesional en minutos y empieza a recibir reservas verificadas en salón o a domicilio.
           </p>
         </div>
         <button
           type="button"
-          onClick={() => onNavigate({ view: 'api-docs' })}
-          className="px-5 py-2.5 border border-[#121316] text-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white transition-colors whitespace-nowrap cursor-pointer"
+          onClick={onOpenAuth}
+          className="px-5 py-2.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] transition-colors whitespace-nowrap cursor-pointer"
         >
-          Ver API y Servidor
+          Crear cuenta profesional
         </button>
       </div>
     </div>

@@ -76,13 +76,15 @@ export function Navbar({ route, onNavigate, user, onOpenAuth }: NavbarProps) {
           >
             Planes
           </button>
-          <button
-            type="button"
-            onClick={() => handleNav({ view: 'api-docs' })}
-            className={linkClass(route.view === 'api-docs')}
-          >
-            API
-          </button>
+          {user?.role === 'superadmin' && (
+            <button
+              type="button"
+              onClick={() => handleNav({ view: 'api-docs' })}
+              className={linkClass(route.view === 'api-docs')}
+            >
+              API
+            </button>
+          )}
         </nav>
 
         {/* Zone 3: 1 Primary CTA */}
@@ -129,9 +131,11 @@ export function Navbar({ route, onNavigate, user, onOpenAuth }: NavbarProps) {
           <button type="button" onClick={() => handleNav({ view: 'plans' })} className="text-left py-2 text-sm font-medium text-[#121316]">
             Planes para negocios
           </button>
-          <button type="button" onClick={() => handleNav({ view: 'api-docs' })} className="text-left py-2 text-sm font-medium text-[#121316]">
-            API y Servidor
-          </button>
+          {user?.role === 'superadmin' && (
+            <button type="button" onClick={() => handleNav({ view: 'api-docs' })} className="text-left py-2 text-sm font-medium text-[#121316]">
+              API y Servidor
+            </button>
+          )}
         </div>
       )}
     </header>

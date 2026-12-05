@@ -95,7 +95,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
             <div className="lg:col-span-6 flex flex-col justify-between space-y-6">
               <div className="space-y-4">
                 <p className="text-xs font-medium text-[#9A6B2F] tracking-wide">
-                  Plataforma SaaS y Marketplace · Servidor amrani09.ddns.net
+                  Barberías seleccionadas y servicio a domicilio
                 </p>
                 <h1 className="font-display text-[clamp(2.25rem,3.6vw,3.35rem)] font-bold tracking-tight leading-[1.08] text-[#121316] text-balance">
                   Encuentra tu barbero, compara trabajos reales y reserva en segundos.

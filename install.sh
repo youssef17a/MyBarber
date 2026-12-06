@@ -9,6 +9,7 @@ set -Eeuo pipefail
 LOG_FILE="/var/log/mybarber-install.log"
 DOMAIN="amrani09.ddns.net"
 ADMIN_DOMAIN="admin.amrani09.ddns.net"
+HTTPS_PORT="5687"
 ADMIN_EMAIL=""
 APP_NAME="MYBARBER"
 TIMEZONE="Europe/Madrid"
@@ -43,13 +44,14 @@ Opciones:
   --check                Verifica compatibilidad del sistema sin instalar nada
   --dry-run              Simula la instalación paso a paso sin aplicar cambios
   --non-interactive      Ejecuta sin preguntas interactivas usando defaults o flags
-  --domain <dominio>     Dominio principal (por defecto: amrani09.ddns.net)
+  --domain <dominio>     Dominio o IP LAN principal (por defecto: amrani09.ddns.net)
   --admin-domain <dom>   Dominio del panel admin (por defecto: admin.amrani09.ddns.net)
+  --https-port <puerto>  Puerto HTTPS Nginx LAN/WAN (por defecto: 5687)
   --email <correo>       Correo del superadministrador y Certbot
   --timezone <zona>      Zona horaria IANA (por defecto: Europe/Madrid)
   --install-dir <ruta>   Directorio de instalación (por defecto: /opt/mybarber)
   --storage <modo>       Modo de almacenamiento: local | s3
-  --no-https             Omite la emisión automática de certificado Certbot
+  --no-https             Omite Let's Encrypt y usa certificado autofirmado LAN
 EOF
 }
 
@@ -61,6 +63,7 @@ while [[ $# -gt 0 ]]; do
     --non-interactive) NON_INTERACTIVE=true; shift ;;
     --domain) DOMAIN="$2"; shift 2 ;;
     --admin-domain) ADMIN_DOMAIN="$2"; shift 2 ;;
+    --https-port) HTTPS_PORT="$2"; shift 2 ;;
     --email) ADMIN_EMAIL="$2"; shift 2 ;;
     --timezone) TIMEZONE="$2"; shift 2 ;;
     --install-dir) INSTALL_DIR="$2"; shift 2 ;;
@@ -127,10 +130,12 @@ fi
 
 # 3. Parámetros interactivos si procede
 if ! $NON_INTERACTIVE && [[ -t 0 ]]; then
-  read -rp "Dominio principal [$DOMAIN]: " inp_domain || true
+  read -rp "Dominio o IP LAN principal [$DOMAIN]: " inp_domain || true
   DOMAIN="${inp_domain:-$DOMAIN}"
   read -rp "Dominio panel admin [$ADMIN_DOMAIN]: " inp_admin || true
   ADMIN_DOMAIN="${inp_admin:-$ADMIN_DOMAIN}"
+  read -rp "Puerto HTTPS LAN/WAN [$HTTPS_PORT]: " inp_port || true
+  HTTPS_PORT="${inp_port:-$HTTPS_PORT}"
   while [[ -z "$ADMIN_EMAIL" ]]; do
     read -rp "Correo del administrador (para Let's Encrypt y Superadmin): " ADMIN_EMAIL || true
   done
@@ -142,9 +147,18 @@ else
   ADMIN_EMAIL="${ADMIN_EMAIL:-admin@${DOMAIN}}"
 fi
 
-if [[ ! "$DOMAIN" =~ ^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; then
-  log_msg ERR "Dominio inválido: $DOMAIN"
+if [[ ! "$DOMAIN" =~ ^[a-zA-Z0-9.-]+$ ]]; then
+  log_msg ERR "Dominio o IP LAN inválido: $DOMAIN"
   exit 1
+fi
+if [[ ! "$HTTPS_PORT" =~ ^[0-9]+$ ]] || [[ "$HTTPS_PORT" -lt 1 ]] || [[ "$HTTPS_PORT" -gt 65535 ]]; then
+  log_msg ERR "Puerto HTTPS inválido: $HTTPS_PORT"
+  exit 1
+fi
+
+PUBLIC_URL="https://${DOMAIN}"
+if [[ "$HTTPS_PORT" != "443" ]]; then
+  PUBLIC_URL="https://${DOMAIN}:${HTTPS_PORT}"
 fi
 
 # 4. Detección de instalación previa + backup preventivo
@@ -197,8 +211,9 @@ if [[ ! -f "$ENV_FILE" ]] && ! $DRY_RUN; then
   cat > "$ENV_FILE" <<EOF
 NODE_ENV=production
 PORT=3000
+PUBLIC_HTTPS_PORT=$HTTPS_PORT
 APP_NAME="$APP_NAME"
-APP_URL="https://$DOMAIN"
+APP_URL="$PUBLIC_URL"
 SERVER_DOMAIN="$DOMAIN"
 ADMIN_DOMAIN="$ADMIN_DOMAIN"
 ADMIN_EMAIL="$ADMIN_EMAIL"
@@ -251,19 +266,48 @@ EOF
   systemctl enable --now mybarber.service
 fi
 
-log_msg INFO "Configurando Nginx para $DOMAIN..."
-run_cmd "sed 's/amrani09.ddns.net/$DOMAIN/g' '$INSTALL_DIR/deploy/nginx-amrani09.ddns.net.conf' > /etc/nginx/sites-available/mybarber.conf"
+log_msg INFO "Configurando Nginx para $DOMAIN (HTTPS puerto $HTTPS_PORT)..."
+if ! $DRY_RUN; then
+  sed -e "s/amrani09.ddns.net/$DOMAIN/g" -e "s/5687/$HTTPS_PORT/g" \
+    "$INSTALL_DIR/deploy/nginx-amrani09.ddns.net.conf" > /etc/nginx/sites-available/mybarber.conf
+
+  # Si aún no existe certificado Let's Encrypt, generar certificado autofirmado SAN para LAN/HTTPS inmediato
+  CERT_FULL="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"
+  CERT_KEY="/etc/letsencrypt/live/$DOMAIN/privkey.pem"
+  if [[ ! -f "$CERT_FULL" || ! -f "$CERT_KEY" ]]; then
+    mkdir -p /etc/nginx/ssl
+    LAN_IP=$(hostname -I 2>/dev/null | awk '{print $1}' || true)
+    SAN_LIST="DNS:$DOMAIN,DNS:localhost,IP:127.0.0.1"
+    if [[ "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      SAN_LIST="DNS:localhost,IP:127.0.0.1,IP:$DOMAIN"
+    elif [[ -n "$LAN_IP" && "$LAN_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      SAN_LIST="$SAN_LIST,IP:$LAN_IP"
+    fi
+    openssl req -x509 -nodes -newkey rsa:2048 -days 825 \
+      -keyout /etc/nginx/ssl/mybarber.key \
+      -out /etc/nginx/ssl/mybarber.crt \
+      -subj "/CN=$DOMAIN" \
+      -addext "subjectAltName=$SAN_LIST" >> "$LOG_FILE" 2>&1
+    chmod 600 /etc/nginx/ssl/mybarber.key
+    sed -i \
+      -e "s|$CERT_FULL|/etc/nginx/ssl/mybarber.crt|g" \
+      -e "s|$CERT_KEY|/etc/nginx/ssl/mybarber.key|g" \
+      /etc/nginx/sites-available/mybarber.conf
+    log_msg WARN "Certificado TLS autofirmado LAN generado en /etc/nginx/ssl/mybarber.crt (SAN: $SAN_LIST)."
+  fi
+fi
+
 run_cmd "ln -sf /etc/nginx/sites-available/mybarber.conf /etc/nginx/sites-enabled/mybarber.conf"
 run_cmd "rm -f /etc/nginx/sites-enabled/default"
 run_cmd "nginx -t && systemctl reload nginx"
 
-log_msg INFO "Configurando firewall UFW..."
-run_cmd "ufw allow OpenSSH && ufw allow 'Nginx Full' && ufw --force enable"
+log_msg INFO "Configurando firewall UFW (abriendo puerto HTTPS $HTTPS_PORT/tcp para LAN/WAN)..."
+run_cmd "ufw allow OpenSSH && ufw allow 'Nginx Full' && ufw allow ${HTTPS_PORT}/tcp comment 'MYBARBER HTTPS LAN' && ufw --force enable"
 
-if $ENABLE_HTTPS && ! $DRY_RUN; then
-  log_msg INFO "Solicitando certificado Let's Encrypt para $DOMAIN..."
-  certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$ADMIN_EMAIL" --redirect || \
-    log_msg WARN "Certbot no pudo completar ahora (verifica que DNS de $DOMAIN apunte a este servidor). Puedes reintentar con: certbot --nginx -d $DOMAIN"
+if $ENABLE_HTTPS && ! $DRY_RUN && [[ ! "$DOMAIN" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$DOMAIN" == *.* ]] && [[ "$DOMAIN" != *.local ]]; then
+  log_msg INFO "Intentando emisión opcional de certificado Let's Encrypt para $DOMAIN..."
+  certbot --nginx -d "$DOMAIN" --non-interactive --agree-tos -m "$ADMIN_EMAIL" || \
+    log_msg WARN "Certbot no pudo completar ahora (normal en entornos solo LAN). Nginx sigue activo con TLS en el puerto $HTTPS_PORT."
 fi
 
 # 11. Cron de backups diarios y mantenimiento
@@ -275,9 +319,10 @@ fi
 log_msg OK "=== Instalación de MYBARBER completada ==="
 echo ""
 echo "Resumen de instalación:"
-echo "  URL Pública : https://$DOMAIN"
-echo "  API REST    : https://$DOMAIN/api/v1"
-echo "  Swagger UI  : https://$DOMAIN/api-docs"
+echo "  URL Pública : $PUBLIC_URL"
+echo "  Puerto HTTPS: $HTTPS_PORT (LAN/WAN vía Nginx -> 127.0.0.1:3000)"
+echo "  API REST    : $PUBLIC_URL/api/v1"
+echo "  Swagger UI  : $PUBLIC_URL/api-docs"
 echo "  Directorio  : $INSTALL_DIR"
 echo "  Registro    : $LOG_FILE"
 echo "  Estado      : sudo $INSTALL_DIR/deploy/status.sh"

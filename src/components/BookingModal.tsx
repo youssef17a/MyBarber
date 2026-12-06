@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { X, CheckCircle2, MapPin, Clock, AlertCircle } from 'lucide-react';
 import { AuthUser, ServiceItem } from '../types';
-import { apiFetch, formatEur } from '../lib/api';
+import { apiFetch, formatEur, toLocalDateStr } from '../lib/api';
 
 export interface BookingTarget {
   barbershopId: string | null;
@@ -36,7 +36,7 @@ interface SlotOption {
 export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }: BookingModalProps) {
   const [modality, setModality] = useState<'shop' | 'home'>('shop');
   const [serviceId, setServiceId] = useState('');
-  const [dateStr, setDateStr] = useState(() => new Date().toISOString().slice(0, 10));
+  const [dateStr, setDateStr] = useState(() => toLocalDateStr());
   const [homeAddress, setHomeAddress] = useState('');
   const [homeQuote, setHomeQuote] = useState<{
     covered: boolean;
@@ -50,6 +50,9 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
   const [selectedSlot, setSelectedSlot] = useState<SlotOption | null>(null);
   const [paymentMode, setPaymentMode] = useState('online_full');
   const [couponCode, setCouponCode] = useState('');
+  const [appliedPromo, setAppliedPromo] = useState<{ couponCode: string; title: string; discountPercent: number } | null>(null);
+  const [promoMsg, setPromoMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [validatingPromo, setValidatingPromo] = useState(false);
   const [clientNotes, setClientNotes] = useState('');
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -65,6 +68,9 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
     setServiceId(target.preselectedServiceId || target.services[0]?.id || '');
     setSelectedSlot(null);
     setHomeQuote(null);
+    setCouponCode('');
+    setAppliedPromo(null);
+    setPromoMsg(null);
     setWaitlistMsg('');
     setError('');
     setConfirmedCode(null);
@@ -98,7 +104,34 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
 
   const selectedService = target.services.find((s) => s.id === serviceId) || target.services[0];
   const travelFee = modality === 'home' && homeQuote?.covered ? homeQuote.travelFeeCents : 0;
-  const totalCents = (selectedService?.price_cents || 0) + travelFee;
+  const subtotalCents = (selectedService?.price_cents || 0) + travelFee;
+  const discountCents = appliedPromo ? Math.round((subtotalCents * appliedPromo.discountPercent) / 100) : 0;
+  const totalCents = Math.max(0, subtotalCents - discountCents);
+
+  const validatePromo = async () => {
+    const code = couponCode.trim();
+    if (!code) {
+      setAppliedPromo(null);
+      setPromoMsg(null);
+      return;
+    }
+    setValidatingPromo(true);
+    setPromoMsg(null);
+    try {
+      const qs = new URLSearchParams({ code, professionalId: target.professionalId });
+      if (modality === 'shop' && target.barbershopId) qs.set('barbershopId', target.barbershopId);
+      const res = await apiFetch<{ valid: boolean; couponCode: string; title: string; discountPercent: number }>(
+        `/promotions/validate?${qs.toString()}`
+      );
+      setAppliedPromo({ couponCode: res.couponCode, title: res.title, discountPercent: res.discountPercent });
+      setPromoMsg({ ok: true, text: `Aplicado: ${res.title} (-${res.discountPercent}%)` });
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoMsg({ ok: false, text: (err as Error).message });
+    } finally {
+      setValidatingPromo(false);
+    }
+  };
 
   const checkCoverage = async () => {
     if (!homeAddress.trim()) return;
@@ -282,7 +315,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                 <label className="block text-xs font-medium text-[#525866] mb-1">Fecha</label>
                 <input
                   type="date"
-                  min={new Date().toISOString().slice(0, 10)}
+                  min={toLocalDateStr()}
                   value={dateStr}
                   onChange={(e) => setDateStr(e.target.value)}
                   className="w-full px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
@@ -369,13 +402,32 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#525866] mb-1">Código promocional (opcional)</label>
-                <input
-                  type="text"
-                  value={couponCode}
-                  onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
-                  placeholder="Ej. CHAMBERI15 o DOMICILIO10"
-                  className="w-full px-3 py-2 text-sm font-mono-num bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={couponCode}
+                    onChange={(e) => {
+                      setCouponCode(e.target.value.toUpperCase());
+                      if (appliedPromo) setAppliedPromo(null);
+                      if (promoMsg) setPromoMsg(null);
+                    }}
+                    placeholder="Ej. CHAMBERI15 o DOMICILIO10"
+                    className="flex-1 px-3 py-2 text-sm font-mono-num bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                  />
+                  <button
+                    type="button"
+                    disabled={validatingPromo || !couponCode.trim()}
+                    onClick={validatePromo}
+                    className="px-3 py-2 text-xs font-medium border border-[#121316] text-[#121316] rounded-lg hover:bg-[#121316] hover:text-white disabled:opacity-40 cursor-pointer"
+                  >
+                    {validatingPromo ? '...' : 'Aplicar'}
+                  </button>
+                </div>
+                {promoMsg && (
+                  <p className={`text-[11px] mt-1 font-medium ${promoMsg.ok ? 'text-[#15803D]' : 'text-[#DC2626]'}`}>
+                    {promoMsg.text}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -399,8 +451,15 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
 
             <div className="pt-3 border-t border-[#E6E5E1] flex items-center justify-between gap-4">
               <div>
-                <span className="text-xs text-[#525866] block">Total estimado</span>
-                <span className="font-mono-num text-xl font-bold text-[#121316]">{formatEur(totalCents)}</span>
+                <span className="text-xs text-[#525866] block">
+                  {appliedPromo ? `Total con descuento (-${appliedPromo.discountPercent}%)` : 'Total estimado'}
+                </span>
+                <div className="flex items-baseline gap-2">
+                  <span className="font-mono-num text-xl font-bold text-[#121316]">{formatEur(totalCents)}</span>
+                  {discountCents > 0 && (
+                    <span className="font-mono-num text-xs text-[#525866] line-through">{formatEur(subtotalCents)}</span>
+                  )}
+                </div>
               </div>
               <button
                 type="button"

@@ -3,6 +3,10 @@ set -Eeuo pipefail
 
 cd "$(dirname "$0")"
 
+SERVER_HOST="${SERVER_DOMAIN:-amrani09.ddns.net}"
+PORT="${HTTPS_PORT:-5687}"
+API_URL="${API_BASE_URL:-https://${SERVER_HOST}:${PORT}/api/v1}"
+
 if ! command -v flutter >/dev/null 2>&1; then
   echo "Error: Flutter SDK no está instalado en este equipo." >&2
   echo "Instala Flutter y Android Studio / Android SDK primero: https://docs.flutter.dev/get-started/install" >&2
@@ -17,10 +21,11 @@ fi
 echo "Instalando paquetes Dart..."
 flutter pub get
 
-echo "Compilando APK Release conectada a https://amrani09.ddns.net/api/v1 ..."
+echo "Compilando APK Release conectada a ${API_URL} ..."
 flutter build apk --release \
-  --dart-define=SERVER_DOMAIN=amrani09.ddns.net \
-  --dart-define=API_BASE_URL=https://amrani09.ddns.net/api/v1
+  --dart-define=SERVER_DOMAIN="${SERVER_HOST}" \
+  --dart-define=HTTPS_PORT="${PORT}" \
+  --dart-define=API_BASE_URL="${API_URL}"
 
 echo ""
 echo "APK generada en:"

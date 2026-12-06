@@ -17,7 +17,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
-import { BookingRow, ChatLaunchTarget, PromotionItem, ServiceItem } from '../types';
+import { BookingRow, ChatLaunchTarget, PaymentRecord, PromotionItem, ServiceItem } from '../types';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 
 export interface ShopEmployeeRow {
@@ -83,6 +83,7 @@ export interface ShopOverviewData {
   promotions: PromotionItem[];
   plans: Array<Record<string, unknown>>;
   financials: { gross_cents: number; net_cents: number; total_bookings: number; completed_bookings: number };
+  payments?: PaymentRecord[];
 }
 
 interface ShopBossWorkspaceProps {
@@ -2510,6 +2511,65 @@ export function ShopBossWorkspace({
             </div>
           );
         })}
+      </div>
+
+      {/* Payment & Settlement History */}
+      <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
+          <div>
+            <h3 className="font-display font-semibold text-[#121316]">Historial de Pagos y Liquidaciones</h3>
+            <p className="text-xs text-[#525866]">Detalle de cobros online, comisiones y abonos netos de tu barbería.</p>
+          </div>
+          <span className="text-xs font-mono-num text-[#525866]">{(shopData.payments || []).length} registros</span>
+        </div>
+        {(shopData.payments || []).length === 0 ? (
+          <p className="p-6 text-xs text-[#525866] text-center">Todavía no se han registrado pagos en tu establecimiento.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#F8F8F7] border-b border-[#E6E5E1] text-[#525866]">
+                <tr>
+                  <th className="py-2.5 px-4 font-medium">Fecha</th>
+                  <th className="py-2.5 px-4 font-medium">Cita / Concepto</th>
+                  <th className="py-2.5 px-4 font-medium">Cliente</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Bruto</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Comisión</th>
+                  <th className="py-2.5 px-4 font-medium text-right">Neto</th>
+                  <th className="py-2.5 px-4 font-medium">Estado</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#F0EFEA]">
+                {(shopData.payments || []).map((py) => (
+                  <tr key={py.id}>
+                    <td className="py-2.5 px-4 font-mono-num text-[#525866] whitespace-nowrap">
+                      {new Date(py.created_at).toLocaleDateString('es-ES')}
+                    </td>
+                    <td className="py-2.5 px-4 font-mono-num font-semibold text-[#121316]">
+                      {py.booking_code || (py.type === 'subscription' ? 'Suscripción' : 'Reserva')}
+                    </td>
+                    <td className="py-2.5 px-4 text-[#525866]">{py.client_name || '-'}</td>
+                    <td className="py-2.5 px-4 text-right font-mono-num text-[#121316]">{formatEur(py.amount_cents)}</td>
+                    <td className="py-2.5 px-4 text-right font-mono-num text-[#9A6B2F]">{formatEur(py.platform_fee_cents)}</td>
+                    <td className="py-2.5 px-4 text-right font-mono-num font-semibold text-[#15803D]">{formatEur(py.seller_net_cents)}</td>
+                    <td className="py-2.5 px-4">
+                      <span
+                        className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                          py.status === 'succeeded'
+                            ? 'bg-emerald-50 text-[#15803D]'
+                            : py.status === 'refunded'
+                            ? 'bg-red-50 text-[#DC2626]'
+                            : 'bg-[#F3F2EF] text-[#525866]'
+                        }`}
+                      >
+                        {py.status === 'succeeded' ? 'Liquidado' : py.status === 'refunded' ? 'Reembolsado' : py.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

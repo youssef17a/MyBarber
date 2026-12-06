@@ -70,6 +70,7 @@ export function attachChatWebSocket(httpServer: HttpServer) {
   const wss = new WebSocketServer({ noServer: true });
 
   httpServer.on('upgrade', (req: IncomingMessage, socket, head) => {
+    socket.on('error', () => {});
     const pathname = (req.url || '').split('?')[0];
     if (pathname !== '/ws/chat') return;
     wss.handleUpgrade(req, socket, head, (ws) => {
@@ -94,6 +95,7 @@ export function attachChatWebSocket(httpServer: HttpServer) {
   wss.on('connection', (rawWs: WebSocket) => {
     const ws = rawWs as AuthedSocket;
     ws.isAlive = true;
+    ws.on('error', () => {});
 
     const authTimeout = setTimeout(() => {
       if (!ws.userId) {

@@ -25,6 +25,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
   const [promotions, setPromotions] = useState<PromotionItem[]>([]);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
+  const [fetchError, setFetchError] = useState('');
   const [geoMessage, setGeoMessage] = useState('');
 
   useEffect(() => {
@@ -33,6 +34,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
 
   useEffect(() => {
     setLoading(true);
+    setFetchError('');
     const params = new URLSearchParams();
     if (query.trim()) params.set('q', query.trim());
     if (modality !== 'all') params.set('modality', modality);
@@ -48,6 +50,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
         setProfessionals(res.professionals);
         setPromotions(res.promotions);
       })
+      .catch((err) => setFetchError((err as Error).message || 'No se pudo cargar el catálogo.'))
       .finally(() => setLoading(false));
   }, [query, modality, city, specialty, availableWithin]);
 
@@ -270,6 +273,12 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
           </div>
         </div>
 
+        {fetchError && (
+          <div className="p-4 bg-red-50 border border-red-200 rounded-xl text-xs text-[#DC2626] font-medium">
+            {fetchError}
+          </div>
+        )}
+
         {/* Interactive Geo Coordinate Map View */}
         {viewMode === 'map' && (
           <div className="bg-white border border-[#E6E5E1] rounded-xl p-6 space-y-4">
@@ -482,7 +491,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                         onBook({
                           barbershopId: pro.barbershop_id,
                           barbershopName: pro.barbershop_name,
-                          branchId: null,
+                          branchId: pro.branch_id || null,
                           branchName: null,
                           professionalId: pro.id,
                           professionalName: pro.display_name,

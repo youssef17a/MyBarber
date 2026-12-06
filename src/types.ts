@@ -11,6 +11,25 @@ export interface AuthUser {
   preferredCutNotes?: string;
   defaultCity?: string;
   impersonatedBy?: string | null;
+  mfaEnabled?: boolean;
+}
+
+export interface PaymentRecord {
+  id: string;
+  booking_id: string | null;
+  booking_code?: string | null;
+  barbershop_id: string | null;
+  barbershop_name?: string | null;
+  client_name?: string | null;
+  client_email?: string | null;
+  type: 'booking' | 'subscription' | string;
+  provider: string;
+  provider_intent_id?: string | null;
+  amount_cents: number;
+  platform_fee_cents: number;
+  seller_net_cents: number;
+  status: 'succeeded' | 'refunded' | 'pending' | string;
+  created_at: string;
 }
 
 export interface ServiceItem {
@@ -78,6 +97,7 @@ export interface ProfessionalCard {
   completed_services_count: number;
   badges: string[];
   barbershop_id: string | null;
+  branch_id?: string | null;
   barbershop_name: string | null;
   barbershop_slug: string | null;
   min_price_cents: number;

@@ -164,13 +164,50 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                 </button>
               ))}
             </div>
-            {activeBranch && (
-              <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866] pt-1">
-                <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {activeBranch.address_line}, {activeBranch.city} ({activeBranch.postal_code})</span>
-                <span className="inline-flex items-center gap-1"><Armchair className="w-3.5 h-3.5" /> {branchSeats.length} sillones activos</span>
-                <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> L–V 09:30–20:30 · Sáb 10:00–19:00</span>
-              </div>
-            )}
+            {activeBranch && (() => {
+              let hoursText = 'L–V 09:30–20:30 · Sáb 10:00–19:00';
+              try {
+                const oh = JSON.parse(activeBranch.opening_hours_json || '{}') as Record<string, string>;
+                const labels: Array<[string, string]> = [
+                  ['mon', 'Lun'],
+                  ['tue', 'Mar'],
+                  ['wed', 'Mié'],
+                  ['thu', 'Jue'],
+                  ['fri', 'Vie'],
+                  ['sat', 'Sáb'],
+                  ['sun', 'Dom'],
+                ];
+                const parts = labels
+                  .map(([k, lbl]) => {
+                    const val = oh[k];
+                    if (!val || val === 'closed') return null;
+                    return `${lbl} ${val}`;
+                  })
+                  .filter(Boolean);
+                if (parts.length > 0) {
+                  // Compact consecutive identical weekday hours when mon-fri match
+                  const monVal = oh.mon;
+                  if (monVal && monVal !== 'closed' && oh.tue === monVal && oh.wed === monVal && oh.thu === monVal && oh.fri === monVal) {
+                    const extra = [
+                      oh.sat && oh.sat !== 'closed' ? `Sáb ${oh.sat}` : null,
+                      oh.sun && oh.sun !== 'closed' ? `Dom ${oh.sun}` : null,
+                    ].filter(Boolean);
+                    hoursText = [`L–V ${monVal}`, ...extra].join(' · ');
+                  } else {
+                    hoursText = parts.join(' · ');
+                  }
+                }
+              } catch {
+                // keep default fallback
+              }
+              return (
+                <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866] pt-1">
+                  <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {activeBranch.address_line}, {activeBranch.city} ({activeBranch.postal_code})</span>
+                  <span className="inline-flex items-center gap-1"><Armchair className="w-3.5 h-3.5" /> {branchSeats.length} sillones activos</span>
+                  <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {hoursText}</span>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </div>

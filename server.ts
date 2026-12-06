@@ -38,6 +38,7 @@ async function bootstrapServer() {
 
   app.use('/api/v1/auth/login', authLimiter);
   app.use('/api/v1/auth/register', authLimiter);
+  app.use('/api/v1/auth/mfa/challenge', authLimiter);
 
   // Static public portfolio uploads
   app.use('/uploads', express.static(UPLOADS_DIR, { maxAge: '7d' }));

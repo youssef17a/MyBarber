@@ -190,8 +190,8 @@ export function getAvailableSlots(params: {
     service.cleanup_buffer_minutes +
     (modality === 'home' ? travelMinutes : 0);
 
-  const dayStartIso = `${dateStr}T00:00:00.000Z`;
-  const dayEndIso = `${dateStr}T23:59:59.999Z`;
+  const dayStartIso = new Date(targetDate.getTime() - 12 * 3600000).toISOString();
+  const dayEndIso = new Date(targetDate.getTime() + 36 * 3600000).toISOString();
 
   const existingBookings = db
     .prepare(

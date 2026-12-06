@@ -4,8 +4,19 @@ import fs from 'node:fs';
 import Stripe from 'stripe';
 
 export const SERVER_DOMAIN = process.env.SERVER_DOMAIN || 'amrani09.ddns.net';
-export const PUBLIC_BASE_URL = process.env.APP_URL || `https://${SERVER_DOMAIN}`;
+export const PUBLIC_HTTPS_PORT = Number(process.env.PUBLIC_HTTPS_PORT || 5687);
+export const PUBLIC_BASE_URL = (
+  process.env.APP_URL ||
+  (PUBLIC_HTTPS_PORT !== 443 ? `https://${SERVER_DOMAIN}:${PUBLIC_HTTPS_PORT}` : `https://${SERVER_DOMAIN}`)
+).replace(/\/+$/, '');
 export const PORT = Number(process.env.PORT || 3000);
+
+export function getLocalDateStr(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 export const DATA_DIR = path.resolve(process.cwd(), 'data');
 export const UPLOADS_DIR = path.resolve(process.cwd(), 'uploads');
@@ -60,12 +71,14 @@ export interface SessionPayload {
   role: string;
   email: string;
   impersonatedBy?: string;
+  purpose?: 'session' | 'mfa_challenge';
   exp: number;
 }
 
-export function signSessionToken(payload: Omit<SessionPayload, 'exp'>, ttlHours = 24): string {
+export function signSessionToken(payload: Omit<SessionPayload, 'exp' | 'purpose'>, ttlHours = 24): string {
   const full: SessionPayload = {
     ...payload,
+    purpose: 'session',
     exp: Date.now() + ttlHours * 3600 * 1000,
   };
   const body = Buffer.from(JSON.stringify(full)).toString('base64url');
@@ -86,7 +99,40 @@ export function verifySessionToken(token: string): SessionPayload | null {
   try {
     const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as SessionPayload;
     if (!decoded.exp || decoded.exp < Date.now()) return null;
+    if (decoded.purpose && decoded.purpose !== 'session') return null;
     return decoded;
+  } catch {
+    return null;
+  }
+}
+
+export function signMfaTicket(uid: string): string {
+  const full = { uid, purpose: 'mfa_challenge', exp: Date.now() + 5 * 60 * 1000 };
+  const body = Buffer.from(JSON.stringify(full)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyMfaTicket(ticket: string): { uid: string } | null {
+  if (!ticket || !ticket.includes('.')) return null;
+  const [body, sig] = ticket.split('.');
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      uid?: string;
+      purpose?: string;
+      exp?: number;
+    };
+    if (!decoded.uid || decoded.purpose !== 'mfa_challenge' || !decoded.exp || decoded.exp < Date.now()) {
+      return null;
+    }
+    return { uid: decoded.uid };
   } catch {
     return null;
   }

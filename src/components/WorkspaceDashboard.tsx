@@ -10,14 +10,16 @@ import {
   MessageSquare,
   Scissors,
   ShieldAlert,
+  ShieldCheck,
   Star,
   Store,
   Users,
 } from 'lucide-react';
-import { AuthUser, BookingRow, ChatLaunchTarget, PortfolioItem, PromotionItem, ServiceItem } from '../types';
+import { AuthUser, BookingRow, ChatLaunchTarget, PaymentRecord, PortfolioItem, PromotionItem, ServiceItem } from '../types';
 import { apiFetch, formatEur, safeImageUrl, SERVER_DOMAIN, setAuthToken } from '../lib/api';
 import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
 import { ChatWorkspace } from './ChatWorkspace';
+import { SecurityMfaPanel } from './SecurityMfaPanel';
 
 interface WorkspaceDashboardProps {
   user: AuthUser;
@@ -95,10 +97,11 @@ export function WorkspaceDashboard({
       refunded_cents: number;
     };
     bookingKpis: { total: number; completed: number; canceled: number; home_services: number };
-    users: Array<{ id: string; email: string; full_name: string; role: string; is_active: number }>;
+    users: Array<{ id: string; email: string; full_name: string; role: string; is_active: number; mfa_enabled?: number }>;
     barbershops: Array<{ id: string; name: string; slug: string; plan_code: string; status: string; rating_avg: number }>;
     professionals: Array<{ id: string; display_name: string; home_base_city: string; is_verified: number; completed_services_count: number }>;
     commissions: Array<{ id: string; label: string; new_client_percent: number; recurring_client_percent: number }>;
+    payments?: PaymentRecord[];
     reports: Array<{ id: string; target_type: string; target_id: string; reason: string; status: string; reporter_name: string }>;
     auditLogs: Array<{ id: string; actor_email: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
     smtp: { host: string; port: number; username: string; hasPassword: boolean; encryption: string; from_address: string; from_name: string };
@@ -132,6 +135,10 @@ export function WorkspaceDashboard({
   const [tenantFilter, setTenantFilter] = useState('');
   const [userFilter, setUserFilter] = useState('');
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [paySearch, setPaySearch] = useState('');
+  const [payStatusFilter, setPayStatusFilter] = useState('all');
+  const [payTypeFilter, setPayTypeFilter] = useState('all');
+  const [confirmRefundId, setConfirmRefundId] = useState<string | null>(null);
 
   const loadWorkspaceData = async () => {
     setErrorMsg('');
@@ -240,14 +247,19 @@ export function WorkspaceDashboard({
   };
 
   const downloadGdprExport = async () => {
-    const data = await apiFetch<unknown>('/client/gdpr-export');
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `mybarber-datos-rgpd-${user.id}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const data = await apiFetch<unknown>('/client/gdpr-export');
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `mybarber-datos-rgpd-${user.id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      notifyOk('Exportación RGPD descargada.');
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    }
   };
 
   const uploadPortfolioItem = async (e: FormEvent) => {
@@ -328,11 +340,13 @@ export function WorkspaceDashboard({
     user.role === 'superadmin'
       ? [
           { id: 'super_finance', label: 'Finanzas y KPIs', icon: CreditCard },
+          { id: 'super_payments', label: 'Pagos y Transacciones', icon: CreditCard },
           { id: 'super_tenants', label: 'Barberías y Profesionales', icon: Store },
           { id: 'super_moderation', label: 'Moderación y Comisiones', icon: ShieldAlert },
           { id: 'super_smtp', label: 'Servidor, Variables y SMTP', icon: Mail },
           { id: 'super_audit', label: 'Usuarios y Auditoría', icon: Users },
           { id: 'messages', label: 'Mensajes', icon: MessageSquare },
+          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
         ]
       : user.role === 'barbershop_admin'
       ? [
@@ -342,6 +356,7 @@ export function WorkspaceDashboard({
           { id: 'shop_catalog', label: 'Servicios y Cupones', icon: Scissors },
           { id: 'shop_billing', label: 'Suscripción y Pagos', icon: CreditCard },
           { id: 'messages', label: 'Mensajes', icon: MessageSquare },
+          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
         ]
       : user.role === 'barber' || user.role === 'independent_pro'
       ? [
@@ -349,11 +364,13 @@ export function WorkspaceDashboard({
           { id: 'pro_portfolio', label: 'Mi Portfolio', icon: ImageIcon },
           { id: 'pro_services', label: 'Servicios y Domicilio', icon: MapPin },
           { id: 'messages', label: 'Mensajes', icon: MessageSquare },
+          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
         ]
       : [
           { id: 'client_bookings', label: 'Mis Reservas', icon: Calendar },
           { id: 'messages', label: 'Mensajes', icon: MessageSquare },
           { id: 'client_loyalty', label: 'Fidelización y RGPD', icon: Star },
+          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
         ];
 
   return (
@@ -560,8 +577,12 @@ export function WorkspaceDashboard({
                 <button
                   type="button"
                   onClick={async () => {
-                    await apiFetch('/client/profile', { method: 'PATCH', body: JSON.stringify({ preferredCutNotes: cutNotes }) });
-                    notifyOk('Preferencias guardadas.');
+                    try {
+                      await apiFetch('/client/profile', { method: 'PATCH', body: JSON.stringify({ preferredCutNotes: cutNotes }) });
+                      notifyOk('Preferencias guardadas.');
+                    } catch (err) {
+                      setErrorMsg((err as Error).message);
+                    }
                   }}
                   className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
                 >
@@ -576,8 +597,12 @@ export function WorkspaceDashboard({
                     <button
                       type="button"
                       onClick={async () => {
-                        await apiFetch('/client/notifications/read-all', { method: 'POST' });
-                        loadWorkspaceData();
+                        try {
+                          await apiFetch('/client/notifications/read-all', { method: 'POST' });
+                          loadWorkspaceData();
+                        } catch (err) {
+                          setErrorMsg((err as Error).message);
+                        }
                       }}
                       className="text-xs text-[#9A6B2F] cursor-pointer"
                     >
@@ -702,8 +727,13 @@ export function WorkspaceDashboard({
                       <button
                         type="button"
                         onClick={async () => {
-                          await apiFetch(`/portfolio/${item.id}`, { method: 'DELETE' });
-                          loadWorkspaceData();
+                          try {
+                            await apiFetch(`/portfolio/${item.id}`, { method: 'DELETE' });
+                            notifyOk('Elemento eliminado del portfolio.');
+                            loadWorkspaceData();
+                          } catch (err) {
+                            setErrorMsg((err as Error).message);
+                          }
                         }}
                         className="text-[#DC2626] cursor-pointer"
                       >
@@ -755,6 +785,16 @@ export function WorkspaceDashboard({
             </div>
           )}
 
+          {/* SECURITY & MFA FOR ALL ROLES */}
+          {section === 'security_mfa' && (
+            <SecurityMfaPanel
+              user={user}
+              onUserUpdate={(u) => onUserUpdate(u)}
+              notifyOk={notifyOk}
+              setErrorMsg={setErrorMsg}
+            />
+          )}
+
           {/* MESSAGES / CHAT WORKSPACE */}
           {section === 'messages' && (
             <ChatWorkspace
@@ -801,8 +841,236 @@ export function WorkspaceDashboard({
                   <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{superData.bookingKpis.total} / {superData.bookingKpis.home_services}</p>
                 </div>
               </div>
+              <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#121316]">Módulo administrativo de Pagos, Liquidaciones y Reembolsos</p>
+                  <p className="text-xs text-[#525866]">Consulta cada cobro, comisión de plataforma y gestiona reembolsos desde la pestaña de pagos.</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSection('super_payments')}
+                  className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                >
+                  Abrir Pagos y Transacciones
+                </button>
+              </div>
             </div>
           )}
+
+          {section === 'super_payments' && superData && (() => {
+            const allPayments = superData.payments || [];
+            const q = paySearch.trim().toLowerCase();
+            const filteredPayments = allPayments.filter((py) => {
+              if (payStatusFilter !== 'all' && py.status !== payStatusFilter) return false;
+              if (payTypeFilter !== 'all' && py.type !== payTypeFilter) return false;
+              if (q) {
+                const hay = `${py.booking_code || ''} ${py.barbershop_name || ''} ${py.client_name || ''} ${py.client_email || ''} ${py.provider_intent_id || ''}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+              }
+              return true;
+            });
+
+            const exportPaymentsCsv = () => {
+              const header = ['Fecha', 'Código Cita', 'Tipo', 'Comercio', 'Cliente', 'Pasarela', 'Importe EUR', 'Comisión EUR', 'Neto Comercio EUR', 'Estado'];
+              const rows = filteredPayments.map((py) => [
+                new Date(py.created_at).toISOString(),
+                py.booking_code || '-',
+                py.type,
+                py.barbershop_name || 'Independiente',
+                py.client_name || py.client_email || '-',
+                py.provider,
+                (py.amount_cents / 100).toFixed(2),
+                (py.platform_fee_cents / 100).toFixed(2),
+                (py.seller_net_cents / 100).toFixed(2),
+                py.status,
+              ]);
+              const csv = [header, ...rows]
+                .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+                .join('\n');
+              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement('a');
+              a.href = url;
+              a.download = `mybarber-pagos-${new Date().toISOString().slice(0, 10)}.csv`;
+              a.click();
+              URL.revokeObjectURL(url);
+            };
+
+            const stripeConfigured = Boolean(superData.envStatus?.find((e) => e.key === 'STRIPE_SECRET_KEY')?.configured);
+
+            return (
+              <div className="space-y-6">
+                <div className="grid sm:grid-cols-4 gap-4">
+                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                    <p className="text-xs text-[#525866]">Volumen cobrado</p>
+                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(superData.finance.total_volume_cents)}</p>
+                  </div>
+                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                    <p className="text-xs text-[#525866]">Comisiones plataforma</p>
+                    <p className="font-mono-num text-2xl font-bold text-[#9A6B2F] mt-1">{formatEur(superData.finance.commission_revenue_cents)}</p>
+                  </div>
+                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                    <p className="text-xs text-[#525866]">Reembolsado</p>
+                    <p className="font-mono-num text-2xl font-bold text-[#DC2626] mt-1">{formatEur(superData.finance.refunded_cents)}</p>
+                  </div>
+                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
+                    <p className="text-xs text-[#525866]">Pasarela Stripe</p>
+                    <p className={`text-sm font-semibold mt-2 ${stripeConfigured ? 'text-[#15803D]' : 'text-[#9A6B2F]'}`}>
+                      {stripeConfigured ? 'Modo Live/Test activo' : 'Simulación local activa'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-white border border-[#E6E5E1] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-2 flex-1">
+                    <input
+                      type="text"
+                      value={paySearch}
+                      onChange={(e) => setPaySearch(e.target.value)}
+                      placeholder="Buscar por código de cita, comercio, cliente o ID..."
+                      className="flex-1 min-w-[220px] px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
+                    />
+                    <select
+                      value={payTypeFilter}
+                      onChange={(e) => setPayTypeFilter(e.target.value)}
+                      className="px-3 py-2 text-xs bg-white border border-[#D8D7D2] rounded-lg"
+                    >
+                      <option value="all">Todos los tipos</option>
+                      <option value="booking">Reservas</option>
+                      <option value="subscription">Suscripciones</option>
+                    </select>
+                    <select
+                      value={payStatusFilter}
+                      onChange={(e) => setPayStatusFilter(e.target.value)}
+                      className="px-3 py-2 text-xs bg-white border border-[#D8D7D2] rounded-lg"
+                    >
+                      <option value="all">Todos los estados</option>
+                      <option value="succeeded">Completados</option>
+                      <option value="refunded">Reembolsados</option>
+                      <option value="pending">Pendientes</option>
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={exportPaymentsCsv}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Exportar CSV ({filteredPayments.length})
+                  </button>
+                </div>
+
+                <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+                  <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
+                    <h2 className="font-display font-semibold text-[#121316]">Libro Mayor de Pagos y Reembolsos</h2>
+                    <span className="text-xs font-mono-num text-[#525866]">{filteredPayments.length} operaciones</span>
+                  </div>
+                  {filteredPayments.length === 0 ? (
+                    <p className="p-6 text-xs text-[#525866] text-center">No hay movimientos de pago que coincidan con el filtro.</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-[#F8F8F7] border-b border-[#E6E5E1] text-[#525866]">
+                          <tr>
+                            <th className="py-2.5 px-4 font-medium">Fecha</th>
+                            <th className="py-2.5 px-4 font-medium">Concepto / Cita</th>
+                            <th className="py-2.5 px-4 font-medium">Comercio / Cliente</th>
+                            <th className="py-2.5 px-4 font-medium text-right">Importe</th>
+                            <th className="py-2.5 px-4 font-medium text-right">Comisión</th>
+                            <th className="py-2.5 px-4 font-medium text-right">Neto</th>
+                            <th className="py-2.5 px-4 font-medium">Estado</th>
+                            <th className="py-2.5 px-4 font-medium text-right">Acciones</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#F0EFEA]">
+                          {filteredPayments.map((py) => (
+                            <tr key={py.id} className="hover:bg-[#FDFCFB]">
+                              <td className="py-3 px-4 font-mono-num text-[#525866] whitespace-nowrap">
+                                {new Date(py.created_at).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}
+                              </td>
+                              <td className="py-3 px-4">
+                                <p className="font-semibold text-[#121316] font-mono-num">
+                                  {py.booking_code || (py.type === 'subscription' ? 'SUSCRIPCIÓN' : 'PAGO')}
+                                </p>
+                                <p className="text-[11px] text-[#525866]">{py.provider}</p>
+                              </td>
+                              <td className="py-3 px-4">
+                                <p className="font-medium text-[#121316]">{py.barbershop_name || 'Profesional independiente'}</p>
+                                <p className="text-[11px] text-[#525866]">{py.client_name || py.client_email || '-'}</p>
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num font-semibold text-[#121316] whitespace-nowrap">
+                                {formatEur(py.amount_cents)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num text-[#9A6B2F] whitespace-nowrap">
+                                {formatEur(py.platform_fee_cents)}
+                              </td>
+                              <td className="py-3 px-4 text-right font-mono-num text-[#15803D] whitespace-nowrap">
+                                {formatEur(py.seller_net_cents)}
+                              </td>
+                              <td className="py-3 px-4 whitespace-nowrap">
+                                <span
+                                  className={`px-2 py-0.5 rounded text-[11px] font-medium ${
+                                    py.status === 'succeeded'
+                                      ? 'bg-emerald-50 text-[#15803D]'
+                                      : py.status === 'refunded'
+                                      ? 'bg-red-50 text-[#DC2626]'
+                                      : 'bg-[#F3F2EF] text-[#525866]'
+                                  }`}
+                                >
+                                  {py.status === 'succeeded' ? 'Cobrado' : py.status === 'refunded' ? 'Reembolsado' : py.status}
+                                </span>
+                              </td>
+                              <td className="py-3 px-4 text-right whitespace-nowrap">
+                                {py.status === 'succeeded' && (
+                                  confirmRefundId === py.id ? (
+                                    <div className="inline-flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          try {
+                                            await apiFetch(`/superadmin/payments/${py.id}/refund`, {
+                                              method: 'POST',
+                                              body: JSON.stringify({ reason: 'Reembolso desde panel de administración' }),
+                                            });
+                                            setConfirmRefundId(null);
+                                            notifyOk(`Pago ${py.booking_code || py.id} reembolsado correctamente.`);
+                                            loadWorkspaceData();
+                                          } catch (err) {
+                                            setErrorMsg((err as Error).message);
+                                          }
+                                        }}
+                                        className="px-2.5 py-1 bg-[#DC2626] text-white rounded text-[11px] font-medium cursor-pointer"
+                                      >
+                                        Confirmar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setConfirmRefundId(null)}
+                                        className="px-2 py-1 border border-[#D8D7D2] rounded text-[11px] cursor-pointer"
+                                      >
+                                        No
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRefundId(py.id)}
+                                      className="px-2.5 py-1 border border-red-200 text-[#DC2626] rounded hover:bg-red-50 text-[11px] font-medium cursor-pointer"
+                                    >
+                                      Reembolsar
+                                    </button>
+                                  )
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {section === 'super_tenants' && superData && (
             <div className="space-y-6">
@@ -1007,8 +1275,13 @@ export function WorkspaceDashboard({
                           <button
                             type="button"
                             onClick={async () => {
-                              await apiFetch(`/superadmin/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'hide_target' }) });
-                              loadWorkspaceData();
+                              try {
+                                await apiFetch(`/superadmin/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'hide_target' }) });
+                                notifyOk('Contenido ocultado tras moderación.');
+                                loadWorkspaceData();
+                              } catch (err) {
+                                setErrorMsg((err as Error).message);
+                              }
                             }}
                             className="px-2.5 py-1 bg-[#DC2626] text-white rounded cursor-pointer"
                           >
@@ -1017,8 +1290,13 @@ export function WorkspaceDashboard({
                           <button
                             type="button"
                             onClick={async () => {
-                              await apiFetch(`/superadmin/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'dismiss' }) });
-                              loadWorkspaceData();
+                              try {
+                                await apiFetch(`/superadmin/reports/${r.id}`, { method: 'PATCH', body: JSON.stringify({ action: 'dismiss' }) });
+                                notifyOk('Denuncia descartada.');
+                                loadWorkspaceData();
+                              } catch (err) {
+                                setErrorMsg((err as Error).message);
+                              }
                             }}
                             className="px-2.5 py-1 border border-[#D8D7D2] rounded cursor-pointer"
                           >
@@ -1391,10 +1669,31 @@ export function WorkspaceDashboard({
                             <span className="text-[#525866]">{u.email} ({u.role})</span> ·{' '}
                             <span className={u.is_active ? 'text-[#15803D] font-medium' : 'text-[#DC2626] font-medium'}>
                               {u.is_active ? 'Activo' : 'Suspendido'}
+                            </span>{' '}
+                            ·{' '}
+                            <span className={u.mfa_enabled === 1 ? 'text-[#15803D] font-medium' : 'text-[#9CA3AF]'}>
+                              {u.mfa_enabled === 1 ? 'MFA activo' : 'Sin MFA'}
                             </span>
                           </div>
                           {u.role !== 'superadmin' && (
                             <div className="flex flex-wrap items-center gap-2">
+                              {u.mfa_enabled === 1 && (
+                                <button
+                                  type="button"
+                                  onClick={async () => {
+                                    try {
+                                      await apiFetch(`/superadmin/users/${u.id}/reset-mfa`, { method: 'POST' });
+                                      notifyOk(`MFA reiniciado para ${u.email}.`);
+                                      loadWorkspaceData();
+                                    } catch (err) {
+                                      setErrorMsg((err as Error).message);
+                                    }
+                                  }}
+                                  className="px-2.5 py-1 border border-[#D8D7D2] text-[#121316] rounded-lg hover:border-[#121316] cursor-pointer"
+                                >
+                                  Reiniciar MFA
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => impersonateUser(u.id)}

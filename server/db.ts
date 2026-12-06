@@ -389,6 +389,15 @@ export function initDatabase(): void {
       WHERE client_msg_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_chat_messages_thread
       ON chat_messages(thread_id, created_at);
+
+    CREATE TABLE IF NOT EXISTS user_mfa (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      secret_encrypted TEXT NOT NULL,
+      recovery_codes_json TEXT NOT NULL DEFAULT '[]',
+      verified_at TEXT,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   const tplNow = new Date().toISOString();

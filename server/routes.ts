@@ -7,12 +7,16 @@ import nodemailer from 'nodemailer';
 import { db } from './db.ts';
 import {
   SERVER_DOMAIN,
+  PUBLIC_HTTPS_PORT,
   PORTFOLIO_UPLOADS_DIR,
   PROFILE_UPLOADS_DIR,
+  getLocalDateStr,
   hashPassword,
   verifyPassword,
   signSessionToken,
   verifySessionToken,
+  signMfaTicket,
+  verifyMfaTicket,
   encryptSecret,
   decryptSecret,
   getStripeClient,
@@ -20,12 +24,22 @@ import {
   SessionPayload,
 } from './config.ts';
 import {
+  buildOtpAuthUri,
+  generateBase32Secret,
+  generateQrDataUrl,
+  generateRecoveryCodes,
+  hashRecoveryCode,
+  verifyTotpCode,
+} from './mfa.ts';
+import {
   calculateHomeServiceQuote,
   expireStaleBookingLocks,
   getAvailableSlots,
 } from './availability.ts';
 import { buildOpenApiSpec } from './openapi.ts';
 import { broadcastToUsers, getOnlineUserIds } from './chatWs.ts';
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 interface AuthRequest extends Request {
   session?: SessionPayload;
@@ -65,9 +79,11 @@ function notifyUser(userId: string, eventType: string, title: string, body: stri
 
 function getPlatformConfig(): Record<string, string> {
   const rows = db.prepare('SELECT key, value FROM platform_settings').all() as Array<{ key: string; value: string }>;
+  const defaultAppUrl =
+    PUBLIC_HTTPS_PORT !== 443 ? `https://${SERVER_DOMAIN}:${PUBLIC_HTTPS_PORT}` : `https://${SERVER_DOMAIN}`;
   const map: Record<string, string> = {
     server_domain: SERVER_DOMAIN,
-    app_url: `https://${SERVER_DOMAIN}`,
+    app_url: defaultAppUrl,
     admin_domain: `admin.${SERVER_DOMAIN}`,
     admin_email: '',
     default_currency: 'EUR',
@@ -251,7 +267,7 @@ export function createApiRouter() {
       password?: string;
       fullName?: string;
     };
-    if (!email || !password || password.length < 6 || !fullName) {
+    if (!email || !EMAIL_REGEX.test(email.trim()) || !password || password.length < 6 || !fullName || !fullName.trim()) {
       res.status(400).json({ error: 'Indica nombre completo, email válido y contraseña de al menos 6 caracteres.' });
       return;
     }
@@ -293,7 +309,7 @@ export function createApiRouter() {
     const allowedRoles = ['client', 'barbershop_admin', 'independent_pro'];
     const targetRole = allowedRoles.includes(role || '') ? (role as string) : 'client';
 
-    if (!email || !password || password.length < 6 || !fullName) {
+    if (!email || !EMAIL_REGEX.test(email.trim()) || !password || password.length < 6 || !fullName || !fullName.trim()) {
       res.status(400).json({ error: 'Completa nombre, email válido y contraseña (mínimo 6 caracteres).' });
       return;
     }
@@ -458,6 +474,24 @@ export function createApiRouter() {
       res.status(403).json({ error: 'Cuenta suspendida. Contacta con soporte.' });
       return;
     }
+    const mfaRow = db
+      .prepare('SELECT enabled FROM user_mfa WHERE user_id = ?')
+      .get(user.id) as { enabled: number } | undefined;
+
+    if (mfaRow?.enabled) {
+      const mfaTicket = signMfaTicket(user.id);
+      res.json({
+        mfaRequired: true,
+        mfaTicket,
+        userHint: {
+          email: user.email,
+          fullName: user.full_name,
+          role: user.role,
+        },
+      });
+      return;
+    }
+
     const token = signSessionToken({ uid: user.id, role: user.role, email: user.email });
     logAudit(user.id, 'login', 'user', user.id);
     res.json({
@@ -469,8 +503,271 @@ export function createApiRouter() {
         role: user.role,
         loyaltyPoints: user.loyalty_points,
         avatarUrl: user.avatar_url,
+        mfaEnabled: false,
       },
     });
+  });
+
+  router.post('/auth/mfa/challenge', (req, res) => {
+    const { mfaTicket, code } = req.body as { mfaTicket?: string; code?: string };
+    if (!mfaTicket || !code || !code.trim()) {
+      res.status(400).json({ error: 'Introduce el código de verificación MFA.' });
+      return;
+    }
+    const verified = verifyMfaTicket(mfaTicket.trim());
+    if (!verified) {
+      res.status(401).json({ error: 'La sesión de verificación MFA ha expirado. Vuelve a iniciar sesión.' });
+      return;
+    }
+
+    const user = db
+      .prepare(`SELECT id, email, full_name, role, is_active, loyalty_points, avatar_url FROM users WHERE id = ?`)
+      .get(verified.uid) as
+      | {
+          id: string;
+          email: string;
+          full_name: string;
+          role: string;
+          is_active: number;
+          loyalty_points: number;
+          avatar_url: string | null;
+        }
+      | undefined;
+    if (!user || !user.is_active) {
+      res.status(403).json({ error: 'Cuenta suspendida o inexistente.' });
+      return;
+    }
+
+    const mfa = db
+      .prepare('SELECT enabled, secret_encrypted, recovery_codes_json FROM user_mfa WHERE user_id = ?')
+      .get(user.id) as
+      | { enabled: number; secret_encrypted: string; recovery_codes_json: string }
+      | undefined;
+
+    if (!mfa || !mfa.enabled) {
+      res.status(400).json({ error: 'MFA no está activo en esta cuenta.' });
+      return;
+    }
+
+    const secret = decryptSecret(mfa.secret_encrypted);
+    const cleanCode = code.trim();
+    let ok = verifyTotpCode(secret, cleanCode, 1);
+
+    if (!ok) {
+      // Allow single-use recovery code fallback
+      const inputHash = hashRecoveryCode(cleanCode);
+      let hashes: string[] = [];
+      try {
+        hashes = JSON.parse(mfa.recovery_codes_json || '[]') as string[];
+      } catch {
+        hashes = [];
+      }
+      const matchIdx = hashes.findIndex((h) => h === inputHash);
+      if (matchIdx !== -1) {
+        ok = true;
+        const nextHashes = hashes.filter((_, idx) => idx !== matchIdx);
+        db.prepare('UPDATE user_mfa SET recovery_codes_json = ?, updated_at = ? WHERE user_id = ?').run(
+          JSON.stringify(nextHashes),
+          new Date().toISOString(),
+          user.id
+        );
+        logAudit(user.id, 'login_mfa_recovery_code', 'user', user.id, 'Código de recuperación consumido');
+      }
+    }
+
+    if (!ok) {
+      res.status(401).json({ error: 'Código MFA o de recuperación inválido.' });
+      return;
+    }
+
+    const token = signSessionToken({ uid: user.id, role: user.role, email: user.email });
+    logAudit(user.id, 'login_mfa', 'user', user.id);
+    res.json({
+      token,
+      user: {
+        id: user.id,
+        email: user.email,
+        fullName: user.full_name,
+        role: user.role,
+        loyaltyPoints: user.loyalty_points,
+        avatarUrl: user.avatar_url,
+        mfaEnabled: true,
+      },
+    });
+  });
+
+  router.get('/auth/mfa/status', requireAuth, (req: AuthRequest, res) => {
+    const row = db
+      .prepare('SELECT enabled, recovery_codes_json, verified_at, updated_at FROM user_mfa WHERE user_id = ?')
+      .get(req.session!.uid) as
+      | { enabled: number; recovery_codes_json: string; verified_at: string | null; updated_at: string }
+      | undefined;
+    let remainingRecoveryCodes = 0;
+    if (row?.recovery_codes_json) {
+      try {
+        remainingRecoveryCodes = (JSON.parse(row.recovery_codes_json) as string[]).length;
+      } catch {
+        remainingRecoveryCodes = 0;
+      }
+    }
+    res.json({
+      enabled: Boolean(row?.enabled),
+      verifiedAt: row?.verified_at || null,
+      remainingRecoveryCodes,
+    });
+  });
+
+  router.post('/auth/mfa/setup', requireAuth, async (req: AuthRequest, res) => {
+    const existing = db
+      .prepare('SELECT enabled FROM user_mfa WHERE user_id = ?')
+      .get(req.session!.uid) as { enabled: number } | undefined;
+    if (existing?.enabled) {
+      res.status(409).json({ error: 'La autenticación MFA ya está activa. Desactívala primero si deseas reconfigurarla.' });
+      return;
+    }
+
+    const user = db.prepare('SELECT email FROM users WHERE id = ?').get(req.session!.uid) as { email: string } | undefined;
+    if (!user) {
+      res.status(404).json({ error: 'Usuario no encontrado.' });
+      return;
+    }
+
+    const secret = generateBase32Secret(20);
+    const otpauthUri = buildOtpAuthUri(user.email, secret, 'MYBARBER');
+    const qrDataUrl = await generateQrDataUrl(otpauthUri);
+    const now = new Date().toISOString();
+
+    db.prepare(
+      `INSERT INTO user_mfa (user_id, enabled, secret_encrypted, recovery_codes_json, verified_at, updated_at)
+       VALUES (?, 0, ?, '[]', NULL, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         enabled = 0,
+         secret_encrypted = excluded.secret_encrypted,
+         recovery_codes_json = '[]',
+         verified_at = NULL,
+         updated_at = excluded.updated_at`
+    ).run(req.session!.uid, encryptSecret(secret), now);
+
+    res.json({ qrDataUrl, manualSecret: secret, otpauthUri });
+  });
+
+  router.post('/auth/mfa/enable', requireAuth, (req: AuthRequest, res) => {
+    const { code } = req.body as { code?: string };
+    if (!code || !code.trim()) {
+      res.status(400).json({ error: 'Introduce el código de 6 dígitos generado por tu app autenticadora.' });
+      return;
+    }
+    const row = db
+      .prepare('SELECT enabled, secret_encrypted FROM user_mfa WHERE user_id = ?')
+      .get(req.session!.uid) as { enabled: number; secret_encrypted: string } | undefined;
+    if (!row) {
+      res.status(400).json({ error: 'Inicia primero la configuración MFA para generar tu código QR.' });
+      return;
+    }
+    if (row.enabled) {
+      res.status(409).json({ error: 'MFA ya se encuentra activado.' });
+      return;
+    }
+
+    const secret = decryptSecret(row.secret_encrypted);
+    if (!verifyTotpCode(secret, code.trim(), 1)) {
+      res.status(400).json({ error: 'Código incorrecto o caducado. Comprueba la hora de tu dispositivo e inténtalo de nuevo.' });
+      return;
+    }
+
+    const { plain, hashes } = generateRecoveryCodes(8);
+    const now = new Date().toISOString();
+    db.prepare(
+      `UPDATE user_mfa SET enabled = 1, recovery_codes_json = ?, verified_at = ?, updated_at = ? WHERE user_id = ?`
+    ).run(JSON.stringify(hashes), now, now, req.session!.uid);
+
+    logAudit(req.session!.uid, 'mfa_enabled', 'user', req.session!.uid);
+    res.json({ ok: true, recoveryCodes: plain });
+  });
+
+  router.post('/auth/mfa/disable', requireAuth, (req: AuthRequest, res) => {
+    const { password, code } = req.body as { password?: string; code?: string };
+    if (!password || !code) {
+      res.status(400).json({ error: 'Introduce tu contraseña actual y el código MFA para desactivar la verificación.' });
+      return;
+    }
+    const user = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.session!.uid) as
+      | { password_hash: string }
+      | undefined;
+    if (!user || !verifyPassword(password, user.password_hash)) {
+      res.status(401).json({ error: 'Contraseña actual incorrecta.' });
+      return;
+    }
+
+    const row = db
+      .prepare('SELECT enabled, secret_encrypted, recovery_codes_json FROM user_mfa WHERE user_id = ?')
+      .get(req.session!.uid) as { enabled: number; secret_encrypted: string; recovery_codes_json: string } | undefined;
+    if (!row || !row.enabled) {
+      res.status(400).json({ error: 'MFA no está activo en tu cuenta.' });
+      return;
+    }
+
+    const secret = decryptSecret(row.secret_encrypted);
+    let ok = verifyTotpCode(secret, code.trim(), 1);
+    if (!ok) {
+      const inputHash = hashRecoveryCode(code.trim());
+      const hashes = JSON.parse(row.recovery_codes_json || '[]') as string[];
+      ok = hashes.includes(inputHash);
+    }
+    if (!ok) {
+      res.status(401).json({ error: 'Código MFA inválido.' });
+      return;
+    }
+
+    db.prepare('DELETE FROM user_mfa WHERE user_id = ?').run(req.session!.uid);
+    logAudit(req.session!.uid, 'mfa_disabled', 'user', req.session!.uid);
+    res.json({ ok: true });
+  });
+
+  router.post('/auth/mfa/recovery-codes/regenerate', requireAuth, (req: AuthRequest, res) => {
+    const { code } = req.body as { code?: string };
+    if (!code) {
+      res.status(400).json({ error: 'Introduce un código de 6 dígitos de tu app autenticadora.' });
+      return;
+    }
+    const row = db
+      .prepare('SELECT enabled, secret_encrypted FROM user_mfa WHERE user_id = ?')
+      .get(req.session!.uid) as { enabled: number; secret_encrypted: string } | undefined;
+    if (!row || !row.enabled) {
+      res.status(400).json({ error: 'Activa primero MFA antes de regenerar códigos.' });
+      return;
+    }
+    const secret = decryptSecret(row.secret_encrypted);
+    if (!verifyTotpCode(secret, code.trim(), 1)) {
+      res.status(401).json({ error: 'Código MFA incorrecto.' });
+      return;
+    }
+    const { plain, hashes } = generateRecoveryCodes(8);
+    db.prepare('UPDATE user_mfa SET recovery_codes_json = ?, updated_at = ? WHERE user_id = ?').run(
+      JSON.stringify(hashes),
+      new Date().toISOString(),
+      req.session!.uid
+    );
+    logAudit(req.session!.uid, 'mfa_recovery_regenerated', 'user', req.session!.uid);
+    res.json({ ok: true, recoveryCodes: plain });
+  });
+
+  router.post('/auth/change-password', requireAuth, (req: AuthRequest, res) => {
+    const { currentPassword, newPassword } = req.body as { currentPassword?: string; newPassword?: string };
+    if (!currentPassword || !newPassword || newPassword.length < 6) {
+      res.status(400).json({ error: 'Indica tu contraseña actual y una nueva de al menos 6 caracteres.' });
+      return;
+    }
+    const user = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.session!.uid) as
+      | { password_hash: string }
+      | undefined;
+    if (!user || !verifyPassword(currentPassword, user.password_hash)) {
+      res.status(401).json({ error: 'La contraseña actual no es correcta.' });
+      return;
+    }
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), req.session!.uid);
+    logAudit(req.session!.uid, 'change_password', 'user', req.session!.uid);
+    res.json({ ok: true });
   });
 
   router.get('/auth/me', requireAuth, (req: AuthRequest, res) => {
@@ -489,6 +786,9 @@ export function createApiRouter() {
         c: number;
       }
     ).c;
+    const mfaRow = db
+      .prepare('SELECT enabled FROM user_mfa WHERE user_id = ?')
+      .get(req.session!.uid) as { enabled: number } | undefined;
     res.json({
       user: {
         id: user.id,
@@ -501,6 +801,7 @@ export function createApiRouter() {
         preferredCutNotes: user.preferred_cut_notes,
         defaultCity: user.default_city,
         impersonatedBy: req.session!.impersonatedBy || null,
+        mfaEnabled: Boolean(mfaRow?.enabled),
       },
       unreadNotifications,
     });
@@ -527,17 +828,18 @@ export function createApiRouter() {
 
     const prosRaw = db
       .prepare(
-        `SELECT p.*, e.barbershop_id, bs.name as barbershop_name, bs.slug as barbershop_slug
+        `SELECT p.*, e.barbershop_id, e.branch_id, bs.name as barbershop_name, bs.slug as barbershop_slug
          FROM professionals p
          JOIN users u ON u.id = p.user_id AND u.is_active = 1
          LEFT JOIN employees e ON e.professional_id = p.id AND e.status = 'active'
          LEFT JOIN barbershops bs ON bs.id = e.barbershop_id
-         WHERE bs.id IS NULL OR bs.status = 'active'`
+         WHERE bs.id IS NULL OR bs.status = 'active'
+         GROUP BY p.id`
       )
       .all() as Array<Record<string, unknown>>;
 
     const servicesAll = db.prepare(`SELECT * FROM services WHERE is_active = 1`).all() as Array<Record<string, unknown>>;
-    const todayStr = new Date().toISOString().slice(0, 10);
+    const todayStr = getLocalDateStr();
 
     const barbershops = shopsRaw
       .map((s) => {
@@ -594,6 +896,7 @@ export function createApiRouter() {
             serviceId: String(proSvcs[0].id),
             dateStr: todayStr,
             modality: p.work_mode === 'home' ? 'home' : 'shop',
+            branchId: (p.branch_id as string | null) || null,
           });
           if (slots.length > 0) {
             nextSlotLabel = `Hoy ${slots[0].label}`;
@@ -666,7 +969,9 @@ export function createApiRouter() {
         `SELECT p.*, e.role_title, e.branch_id
          FROM employees e
          JOIN professionals p ON p.id = e.professional_id
-         WHERE e.barbershop_id = ? AND e.status = 'active'`
+         JOIN users u ON u.id = p.user_id AND u.is_active = 1
+         WHERE e.barbershop_id = ? AND e.status = 'active'
+         GROUP BY p.id`
       )
       .all(String(shop.id));
     const gallery = db
@@ -910,9 +1215,9 @@ export function createApiRouter() {
   router.get('/availability/slots', (req, res) => {
     const professionalId = String(req.query.professionalId || '');
     const serviceId = String(req.query.serviceId || '');
-    const dateStr = String(req.query.date || new Date().toISOString().slice(0, 10));
+    const dateStr = String(req.query.date || getLocalDateStr());
     const modality = (String(req.query.modality || 'shop') === 'home' ? 'home' : 'shop') as 'shop' | 'home';
-    const branchId = req.query.branchId ? String(req.query.branchId) : null;
+    let branchId = req.query.branchId ? String(req.query.branchId) : null;
     const travelMinutes = Number(req.query.travelMinutes || 0);
 
     if (!professionalId || !serviceId) {
@@ -920,8 +1225,58 @@ export function createApiRouter() {
       return;
     }
 
+    if (modality === 'shop' && !branchId) {
+      const emp = db
+        .prepare("SELECT branch_id FROM employees WHERE professional_id = ? AND status = 'active' LIMIT 1")
+        .get(professionalId) as { branch_id: string } | undefined;
+      if (emp?.branch_id) branchId = emp.branch_id;
+    }
+
     const slots = getAvailableSlots({ professionalId, serviceId, dateStr, modality, branchId, travelMinutes });
     res.json({ date: dateStr, slots });
+  });
+
+  router.get('/promotions/validate', (req, res) => {
+    const code = String(req.query.code || '').trim();
+    const barbershopId = req.query.barbershopId ? String(req.query.barbershopId) : null;
+    const professionalId = req.query.professionalId ? String(req.query.professionalId) : null;
+    if (!code) {
+      res.status(400).json({ error: 'Introduce un código promocional.' });
+      return;
+    }
+    const nowIso = new Date().toISOString();
+    const promo = db
+      .prepare(
+        `SELECT id, title, discount_percent, coupon_code, barbershop_id, professional_id
+         FROM promotions
+         WHERE UPPER(coupon_code) = UPPER(?)
+           AND is_active = 1
+           AND starts_at <= ?
+           AND ends_at >= ?`
+      )
+      .get(code, nowIso, nowIso) as
+      | {
+          id: string;
+          title: string;
+          discount_percent: number;
+          coupon_code: string;
+          barbershop_id: string | null;
+          professional_id: string | null;
+        }
+      | undefined;
+
+    const shopMatch = !promo?.barbershop_id || promo.barbershop_id === barbershopId;
+    const proMatch = !promo?.professional_id || promo.professional_id === professionalId;
+    if (!promo || !shopMatch || !proMatch) {
+      res.status(404).json({ error: 'Código promocional inválido, caducado o no válido para esta reserva.' });
+      return;
+    }
+    res.json({
+      valid: true,
+      couponCode: promo.coupon_code,
+      title: promo.title,
+      discountPercent: promo.discount_percent,
+    });
   });
 
   router.post('/bookings', requireAuth, (req: AuthRequest, res) => {
@@ -955,6 +1310,14 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Faltan datos obligatorios para completar la reserva.' });
       return;
     }
+    const proExists = db
+      .prepare('SELECT p.id FROM professionals p JOIN users u ON u.id = p.user_id WHERE p.id = ? AND u.is_active = 1')
+      .get(professionalId);
+    if (!proExists) {
+      res.status(404).json({ error: 'Profesional no encontrado o inactivo.' });
+      return;
+    }
+
     const targetModality = modality === 'home' ? 'home' : 'shop';
     const startDate = new Date(startIso);
     if (Number.isNaN(startDate.getTime()) || startDate.getTime() < Date.now() - 60000) {
@@ -962,10 +1325,57 @@ export function createApiRouter() {
       return;
     }
 
-    const dateStr = startIso.slice(0, 10);
+    const dateStr = getLocalDateStr(startDate);
     let travelFeeCents = 0;
     let distanceKm = 0;
     let travelMinutes = 0;
+
+    let resolvedShopId = targetModality === 'shop' ? barbershopId || null : null;
+    let resolvedBranchId = targetModality === 'shop' ? branchId || null : null;
+
+    if (targetModality === 'shop') {
+      if (resolvedShopId) {
+        const shopRow = db
+          .prepare("SELECT id FROM barbershops WHERE id = ? AND status = 'active'")
+          .get(resolvedShopId);
+        if (!shopRow) {
+          res.status(404).json({ error: 'Barbería no disponible actualmente.' });
+          return;
+        }
+      }
+      if (resolvedBranchId) {
+        const brRow = db
+          .prepare(
+            resolvedShopId
+              ? 'SELECT id FROM branches WHERE id = ? AND barbershop_id = ? AND is_active = 1'
+              : 'SELECT id FROM branches WHERE id = ? AND is_active = 1'
+          )
+          .get(...(resolvedShopId ? [resolvedBranchId, resolvedShopId] : [resolvedBranchId]));
+        if (!brRow) {
+          res.status(404).json({ error: 'Sucursal no disponible.' });
+          return;
+        }
+      } else {
+        const emp = db
+          .prepare(
+            resolvedShopId
+              ? "SELECT branch_id FROM employees WHERE professional_id = ? AND barbershop_id = ? AND status = 'active' LIMIT 1"
+              : "SELECT barbershop_id, branch_id FROM employees WHERE professional_id = ? AND status = 'active' LIMIT 1"
+          )
+          .get(...(resolvedShopId ? [professionalId, resolvedShopId] : [professionalId])) as
+          | { barbershop_id?: string; branch_id: string }
+          | undefined;
+        if (emp?.branch_id) {
+          resolvedBranchId = emp.branch_id;
+          if (!resolvedShopId && emp.barbershop_id) resolvedShopId = emp.barbershop_id;
+        } else if (resolvedShopId) {
+          const primaryBr = db
+            .prepare('SELECT id FROM branches WHERE barbershop_id = ? AND is_active = 1 ORDER BY is_primary DESC LIMIT 1')
+            .get(resolvedShopId) as { id: string } | undefined;
+          resolvedBranchId = primaryBr?.id || null;
+        }
+      }
+    }
 
     if (targetModality === 'home') {
       if (!homeAddress || homeAddress.trim().length < 5) {
@@ -1006,7 +1416,7 @@ export function createApiRouter() {
         serviceId,
         dateStr,
         modality: targetModality,
-        branchId: branchId || null,
+        branchId: resolvedBranchId,
         travelMinutes,
       });
 
@@ -1022,13 +1432,35 @@ export function createApiRouter() {
       let discountCents = 0;
       let appliedCoupon: string | null = null;
       if (couponCode && couponCode.trim()) {
+        const nowIso = new Date().toISOString();
         const promo = db
-          .prepare(`SELECT * FROM promotions WHERE UPPER(coupon_code) = UPPER(?) AND is_active = 1`)
-          .get(couponCode.trim()) as { discount_percent: number; coupon_code: string } | undefined;
-        if (promo) {
-          discountCents = Math.round((Number(service.price_cents) * promo.discount_percent) / 100);
-          appliedCoupon = promo.coupon_code;
+          .prepare(
+            `SELECT * FROM promotions
+             WHERE UPPER(coupon_code) = UPPER(?)
+               AND is_active = 1
+               AND starts_at <= ?
+               AND ends_at >= ?`
+          )
+          .get(couponCode.trim(), nowIso, nowIso) as
+          | {
+              discount_percent: number;
+              coupon_code: string;
+              barbershop_id: string | null;
+              professional_id: string | null;
+            }
+          | undefined;
+
+        const targetShopForPromo = resolvedShopId || (service.barbershop_id as string | null) || null;
+        const shopMatch = !promo?.barbershop_id || promo.barbershop_id === targetShopForPromo;
+        const proMatch = !promo?.professional_id || promo.professional_id === professionalId;
+
+        if (!promo || !shopMatch || !proMatch) {
+          db.exec('ROLLBACK');
+          res.status(400).json({ error: 'Código promocional inválido, caducado o no aplicable a este servicio.' });
+          return;
         }
+        discountCents = Math.round((Number(service.price_cents) * promo.discount_percent) / 100);
+        appliedCoupon = promo.coupon_code;
       }
 
       const servicePriceCents = Number(service.price_cents);
@@ -1074,8 +1506,8 @@ export function createApiRouter() {
         id,
         code,
         req.session!.uid,
-        barbershopId || null,
-        branchId || null,
+        resolvedShopId,
+        resolvedBranchId,
         professionalId,
         matchedSlot.seatId,
         serviceId,
@@ -1109,7 +1541,7 @@ export function createApiRouter() {
         ).run(
           `pay_${crypto.randomUUID()}`,
           id,
-          barbershopId || null,
+          resolvedShopId,
           `idem_${id}`,
           `pi_mb_${crypto.randomBytes(6).toString('hex')}`,
           payAmount,
@@ -1246,6 +1678,20 @@ export function createApiRouter() {
 
     if (!isClientOwner && !isAuthorizedStaff) {
       res.status(403).json({ error: 'No autorizado para cambiar el estado de esta reserva.' });
+      return;
+    }
+
+    const currentStatus = String(bkg.status);
+    if (currentStatus === status) {
+      res.json({ ok: true, status, unchanged: true });
+      return;
+    }
+    if (['canceled', 'no_show', 'refunded'].includes(currentStatus)) {
+      res.status(409).json({ error: `La reserva ya está en estado "${currentStatus}" y no puede modificarse.` });
+      return;
+    }
+    if (currentStatus === 'completed' && status !== 'refunded') {
+      res.status(409).json({ error: 'Una reserva completada solo puede pasar a estado reembolsado.' });
       return;
     }
 
@@ -1616,8 +2062,19 @@ export function createApiRouter() {
          FROM bookings WHERE barbershop_id = ?`
       )
       .get(shopId);
+    const payments = db
+      .prepare(
+        `SELECT py.*, bk.booking_code, u.full_name as client_name
+         FROM payments py
+         LEFT JOIN bookings bk ON bk.id = py.booking_id
+         LEFT JOIN users u ON u.id = bk.client_user_id
+         WHERE py.barbershop_id = ?
+         ORDER BY py.created_at DESC
+         LIMIT 60`
+      )
+      .all(shopId);
 
-    res.json({ shop, branches, seats, services, employees, employeeSchedules, promotions, plans, financials });
+    res.json({ shop, branches, seats, services, employees, employeeSchedules, promotions, plans, financials, payments });
   });
 
   router.patch('/shop/profile', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
@@ -1989,7 +2446,17 @@ export function createApiRouter() {
 
     try {
       db.exec('BEGIN IMMEDIATE');
-      const existingUser = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail) as { id: string } | undefined;
+      const existingUser = db
+        .prepare('SELECT id, role FROM users WHERE email = ?')
+        .get(cleanEmail) as { id: string; role: string } | undefined;
+      if (existingUser && ['superadmin', 'barbershop_admin'].includes(existingUser.role)) {
+        db.exec('ROLLBACK');
+        res.status(409).json({ error: 'Ese correo pertenece a una cuenta administrativa y no puede añadirse como empleado.' });
+        return;
+      }
+      if (existingUser && existingUser.role === 'client') {
+        db.prepare("UPDATE users SET role = 'barber' WHERE id = ?").run(existingUser.id);
+      }
       let userId = existingUser?.id;
       if (!userId) {
         userId = `usr_${crypto.randomUUID()}`;
@@ -2090,6 +2557,16 @@ export function createApiRouter() {
       status?: string;
     };
 
+    if (branchId) {
+      const ownsBranch = db
+        .prepare('SELECT id FROM branches WHERE id = ? AND barbershop_id = ?')
+        .get(branchId, shop.id);
+      if (!ownsBranch) {
+        res.status(404).json({ error: 'La sucursal indicada no pertenece a tu barbería.' });
+        return;
+      }
+    }
+
     const specJson = Array.isArray(specialties)
       ? JSON.stringify(specialties)
       : typeof specialties === 'string'
@@ -2111,6 +2588,10 @@ export function createApiRouter() {
       emp.id,
       shop.id
     );
+
+    if (branchId) {
+      db.prepare('UPDATE schedules SET branch_id = ? WHERE professional_id = ?').run(branchId, emp.professional_id);
+    }
 
     db.prepare(
       `UPDATE professionals SET
@@ -2325,6 +2806,13 @@ export function createApiRouter() {
       res.status(404).json({ error: 'Barbería no encontrada.' });
       return;
     }
+    const existingSvc = db
+      .prepare('SELECT id FROM services WHERE id = ? AND barbershop_id = ?')
+      .get(req.params.id, shop.id);
+    if (!existingSvc) {
+      res.status(404).json({ error: 'Servicio no encontrado en tu barbería.' });
+      return;
+    }
     const { name, category, durationMinutes, priceCents, isActive } = req.body as {
       name?: string;
       category?: string;
@@ -2332,6 +2820,14 @@ export function createApiRouter() {
       priceCents?: number;
       isActive?: boolean;
     };
+    if (durationMinutes !== undefined && (!Number.isFinite(Number(durationMinutes)) || Number(durationMinutes) <= 0)) {
+      res.status(400).json({ error: 'La duración del servicio debe ser mayor que 0.' });
+      return;
+    }
+    if (priceCents !== undefined && (!Number.isFinite(Number(priceCents)) || Number(priceCents) < 0)) {
+      res.status(400).json({ error: 'El precio del servicio no puede ser negativo.' });
+      return;
+    }
     db.prepare(
       `UPDATE services SET
         name = COALESCE(?, name),
@@ -2358,6 +2854,13 @@ export function createApiRouter() {
       | undefined;
     if (!shop) {
       res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const existingSvc = db
+      .prepare('SELECT id FROM services WHERE id = ? AND barbershop_id = ?')
+      .get(req.params.id, shop.id);
+    if (!existingSvc) {
+      res.status(404).json({ error: 'Servicio no encontrado en tu barbería.' });
       return;
     }
     const hasBookings = db
@@ -2419,6 +2922,11 @@ export function createApiRouter() {
     const startIso = startDate.toISOString();
     const endIso = endDate.toISOString();
     const targetBranchId = branchId || emp.branch_id;
+    const ownsBranch = db.prepare('SELECT id FROM branches WHERE id = ? AND barbershop_id = ?').get(targetBranchId, shop.id);
+    if (!ownsBranch) {
+      res.status(404).json({ error: 'La sucursal indicada no pertenece a tu barbería.' });
+      return;
+    }
 
     try {
       db.exec('BEGIN IMMEDIATE');
@@ -2435,18 +2943,35 @@ export function createApiRouter() {
         return;
       }
 
-      const seat = db
+      const freeSeats = db
         .prepare(
-          `SELECT id FROM seats
-           WHERE branch_id = ? AND status = 'active'
+          `SELECT id, allowed_professional_ids_json FROM seats
+           WHERE branch_id = ? AND barbershop_id = ? AND status = 'active'
              AND id NOT IN (
                SELECT COALESCE(seat_id, '') FROM bookings
                WHERE status IN ('pending', 'confirmed', 'in_progress')
                  AND NOT (ends_at <= ? OR starts_at >= ?)
-             )
-           LIMIT 1`
+             )`
         )
-        .get(targetBranchId, startIso, endIso) as { id: string } | undefined;
+        .all(targetBranchId, shop.id, startIso, endIso) as Array<{ id: string; allowed_professional_ids_json: string }>;
+
+      const seat =
+        freeSeats.find((s) => {
+          try {
+            const list = JSON.parse(s.allowed_professional_ids_json || '[]') as string[];
+            return list.includes(professionalId);
+          } catch {
+            return false;
+          }
+        }) ||
+        freeSeats.find((s) => {
+          try {
+            const list = JSON.parse(s.allowed_professional_ids_json || '[]') as string[];
+            return list.length === 0;
+          } catch {
+            return true;
+          }
+        });
 
       // Create or reuse lightweight walk-in client record
       const cleanPhone = (clientPhone || '').trim();
@@ -2593,12 +3118,30 @@ export function createApiRouter() {
 
   // ---------------- SUPERADMIN GLOBAL PANEL ----------------
   router.get('/superadmin/overview', requireAuth, requireRoles('superadmin'), (_req, res) => {
-    const users = db.prepare('SELECT id, email, full_name, role, is_active, loyalty_points, created_at FROM users ORDER BY created_at DESC').all();
+    const users = db
+      .prepare(
+        `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.loyalty_points, u.created_at,
+                COALESCE(m.enabled, 0) as mfa_enabled
+         FROM users u
+         LEFT JOIN user_mfa m ON m.user_id = u.id
+         ORDER BY u.created_at DESC`
+      )
+      .all();
     const barbershops = db.prepare('SELECT * FROM barbershops ORDER BY created_at DESC').all();
     const professionals = db.prepare('SELECT * FROM professionals ORDER BY created_at DESC').all();
     const plans = db.prepare('SELECT * FROM subscription_plans ORDER BY monthly_price_cents ASC').all();
     const commissions = db.prepare('SELECT * FROM commission_rules').all();
-    const payments = db.prepare('SELECT * FROM payments ORDER BY created_at DESC LIMIT 50').all();
+    const payments = db
+      .prepare(
+        `SELECT py.*, bk.booking_code, bs.name as barbershop_name, u.full_name as client_name, u.email as client_email
+         FROM payments py
+         LEFT JOIN bookings bk ON bk.id = py.booking_id
+         LEFT JOIN barbershops bs ON bs.id = py.barbershop_id
+         LEFT JOIN users u ON u.id = bk.client_user_id
+         ORDER BY py.created_at DESC
+         LIMIT 100`
+      )
+      .all();
     const reports = db
       .prepare(
         `SELECT mr.*, u.full_name as reporter_name
@@ -2693,35 +3236,85 @@ export function createApiRouter() {
   });
 
   function deleteBarbershopCascade(shopId: string) {
-    db.prepare(
-      `DELETE FROM payments WHERE barbershop_id = ? OR booking_id IN (SELECT id FROM bookings WHERE barbershop_id = ?)`
-    ).run(shopId, shopId);
-    db.prepare(
-      `DELETE FROM reviews WHERE barbershop_id = ? OR booking_id IN (SELECT id FROM bookings WHERE barbershop_id = ?)`
-    ).run(shopId, shopId);
+    const bookingSubquery = `SELECT id FROM bookings WHERE barbershop_id = ? OR branch_id IN (SELECT id FROM branches WHERE barbershop_id = ?) OR seat_id IN (SELECT id FROM seats WHERE barbershop_id = ?) OR service_id IN (SELECT id FROM services WHERE barbershop_id = ?)`;
+    db.prepare(`DELETE FROM payments WHERE barbershop_id = ? OR booking_id IN (${bookingSubquery})`).run(
+      shopId,
+      shopId,
+      shopId,
+      shopId,
+      shopId
+    );
+    db.prepare(`DELETE FROM reviews WHERE barbershop_id = ? OR booking_id IN (${bookingSubquery})`).run(
+      shopId,
+      shopId,
+      shopId,
+      shopId,
+      shopId
+    );
     db.prepare(
       `DELETE FROM waitlist_entries WHERE barbershop_id = ? OR service_id IN (SELECT id FROM services WHERE barbershop_id = ?)`
     ).run(shopId, shopId);
-    db.prepare(`DELETE FROM bookings WHERE barbershop_id = ?`).run(shopId);
+    db.prepare(`DELETE FROM bookings WHERE id IN (${bookingSubquery})`).run(shopId, shopId, shopId, shopId);
     db.prepare(`DELETE FROM portfolio_items WHERE barbershop_id = ?`).run(shopId);
     db.prepare(`DELETE FROM favorites WHERE target_type = 'barbershop' AND target_id = ?`).run(shopId);
     db.prepare(`DELETE FROM barbershops WHERE id = ?`).run(shopId);
   }
 
   function deleteProfessionalCascade(proId: string) {
-    db.prepare(
-      `DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE professional_id = ?)`
-    ).run(proId);
-    db.prepare(
-      `DELETE FROM reviews WHERE professional_id = ? OR booking_id IN (SELECT id FROM bookings WHERE professional_id = ?)`
-    ).run(proId, proId);
+    const bookingSubquery = `SELECT id FROM bookings WHERE professional_id = ? OR service_id IN (SELECT id FROM services WHERE professional_id = ?)`;
+    db.prepare(`DELETE FROM payments WHERE booking_id IN (${bookingSubquery})`).run(proId, proId);
+    db.prepare(`DELETE FROM reviews WHERE professional_id = ? OR booking_id IN (${bookingSubquery})`).run(proId, proId, proId);
     db.prepare(
       `DELETE FROM waitlist_entries WHERE professional_id = ? OR service_id IN (SELECT id FROM services WHERE professional_id = ?)`
     ).run(proId, proId);
-    db.prepare(`DELETE FROM bookings WHERE professional_id = ?`).run(proId);
+    db.prepare(`DELETE FROM bookings WHERE id IN (${bookingSubquery})`).run(proId, proId);
     db.prepare(`DELETE FROM favorites WHERE target_type = 'professional' AND target_id = ?`).run(proId);
     db.prepare(`DELETE FROM professionals WHERE id = ?`).run(proId);
   }
+
+  router.post('/superadmin/payments/:id/refund', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const pay = db
+      .prepare('SELECT id, booking_id, amount_cents, status FROM payments WHERE id = ?')
+      .get(req.params.id) as { id: string; booking_id: string | null; amount_cents: number; status: string } | undefined;
+    if (!pay) {
+      res.status(404).json({ error: 'Pago no encontrado.' });
+      return;
+    }
+    if (pay.status === 'refunded') {
+      res.status(409).json({ error: 'Este pago ya fue reembolsado anteriormente.' });
+      return;
+    }
+    const { reason } = (req.body || {}) as { reason?: string };
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare("UPDATE payments SET status = 'refunded' WHERE id = ?").run(pay.id);
+      if (pay.booking_id) {
+        db.prepare("UPDATE bookings SET payment_status = 'refunded', status = 'refunded' WHERE id = ?").run(pay.booking_id);
+      }
+      logAudit(req.session!.uid, 'refund_payment', 'payment', pay.id, (reason || 'Reembolso administrativo').trim(), {
+        amountCents: pay.amount_cents,
+        bookingId: pay.booking_id,
+      });
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo reembolsar el pago: ${(err as Error).message}` });
+    }
+  });
+
+  router.post('/superadmin/users/:id/reset-mfa', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const target = db.prepare('SELECT id, email FROM users WHERE id = ?').get(req.params.id) as
+      | { id: string; email: string }
+      | undefined;
+    if (!target) {
+      res.status(404).json({ error: 'Usuario no encontrado.' });
+      return;
+    }
+    db.prepare('DELETE FROM user_mfa WHERE user_id = ?').run(target.id);
+    logAudit(req.session!.uid, 'admin_reset_mfa', 'user', target.id, `Reinicio MFA (${target.email})`);
+    res.json({ ok: true });
+  });
 
   router.patch('/superadmin/barbershops/:id/status', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
     const { status } = req.body as { status?: string };
@@ -3674,6 +4267,22 @@ export function createApiRouter() {
     }
 
     res.json({ ok: true, markedRead: upd.changes });
+  });
+
+  // Global JSON error middleware (handles Multer size limits and malformed payloads cleanly)
+  router.use((err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+    if (err instanceof multer.MulterError) {
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        res.status(413).json({ error: 'El archivo supera el tamaño máximo permitido (25 MB).' });
+        return;
+      }
+      res.status(400).json({ error: `Error al subir archivo: ${err.message}` });
+      return;
+    }
+    const e = err as { status?: number; message?: string };
+    res.status(e.status && e.status >= 400 ? e.status : 500).json({
+      error: e.message || 'Error interno del servidor.',
+    });
   });
 
   return router;

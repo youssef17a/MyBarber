@@ -379,7 +379,7 @@ export function ChatWorkspace({ user, launchTarget, onLaunchHandled, onUnreadCha
     <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
       <div className="grid md:grid-cols-12 min-h-[560px] max-h-[75vh]">
         {/* Left column: Threads + New Conversation */}
-        <div className="md:col-span-4 border-b md:border-b-0 md:border-r border-[#E6E5E1] flex flex-col bg-[#F8F8F7]/50">
+        <div className="md:col-span-4 md:h-[560px] border-b md:border-b-0 md:border-r border-[#E6E5E1] flex flex-col bg-[#F8F8F7]/50">
           <div className="p-4 border-b border-[#E6E5E1] bg-white flex items-center justify-between gap-2">
             <div>
               <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">

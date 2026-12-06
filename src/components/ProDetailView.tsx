@@ -52,16 +52,34 @@ interface ProDetailPayload {
 export function ProDetailView({ slug, onNavigate, onBook, onStartChat }: ProDetailViewProps) {
   const [data, setData] = useState<ProDetailPayload | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     setLoading(true);
+    setError('');
     apiFetch<ProDetailPayload>(`/professionals/${slug}`)
       .then(setData)
+      .catch((err) => setError((err as Error).message || 'Profesional no disponible'))
       .finally(() => setLoading(false));
   }, [slug]);
 
-  if (loading || !data) {
+  if (loading) {
     return <div className="max-w-[1280px] mx-auto px-6 py-12"><div className="h-64 bg-white rounded-xl animate-pulse" /></div>;
+  }
+
+  if (error || !data) {
+    return (
+      <div className="max-w-[1280px] mx-auto px-6 py-16 text-center space-y-4">
+        <p className="text-sm text-[#DC2626]">{error || 'Profesional no disponible'}</p>
+        <button
+          type="button"
+          onClick={() => onNavigate({ view: 'explore' })}
+          className="px-4 py-2 bg-[#121316] text-white text-xs rounded-lg cursor-pointer"
+        >
+          Volver al buscador
+        </button>
+      </div>
+    );
   }
 
   const { pro, affiliations, services, portfolio, reviews } = data;

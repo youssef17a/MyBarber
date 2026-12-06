@@ -17,15 +17,23 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
   const [reportTarget, setReportTarget] = useState<string | null>(null);
   const [reportReason, setReportReason] = useState('');
   const [notice, setNotice] = useState('');
+  const [errorNotice, setErrorNotice] = useState('');
 
   useEffect(() => {
+    setErrorNotice('');
     const q = category === 'all' ? '' : `?category=${encodeURIComponent(category)}`;
-    apiFetch<{ items: PortfolioItem[] }>(`/portfolio${q}`).then((res) => setItems(res.items));
+    apiFetch<{ items: PortfolioItem[] }>(`/portfolio${q}`)
+      .then((res) => setItems(res.items))
+      .catch((err) => setErrorNotice((err as Error).message || 'No se pudo cargar el portfolio.'));
   }, [category]);
 
   const handleLike = async (id: string) => {
-    const res = await apiFetch<{ likesCount: number }>(`/portfolio/${id}/like`, { method: 'POST' });
-    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, likes_count: res.likesCount } : it)));
+    try {
+      const res = await apiFetch<{ likesCount: number }>(`/portfolio/${id}/like`, { method: 'POST' });
+      setItems((prev) => prev.map((it) => (it.id === id ? { ...it, likes_count: res.likesCount } : it)));
+    } catch (err) {
+      setErrorNotice((err as Error).message);
+    }
   };
 
   const submitReport = async () => {
@@ -34,13 +42,18 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
       return;
     }
     if (!reportTarget || !reportReason.trim()) return;
-    await apiFetch('/reports', {
-      method: 'POST',
-      body: JSON.stringify({ targetType: 'portfolio', targetId: reportTarget, reason: reportReason }),
-    });
-    setReportTarget(null);
-    setReportReason('');
-    setNotice('Contenido enviado a moderación del superadministrador.');
+    try {
+      await apiFetch('/reports', {
+        method: 'POST',
+        body: JSON.stringify({ targetType: 'portfolio', targetId: reportTarget, reason: reportReason }),
+      });
+      setReportTarget(null);
+      setReportReason('');
+      setErrorNotice('');
+      setNotice('Contenido enviado a moderación del superadministrador.');
+    } catch (err) {
+      setErrorNotice((err as Error).message);
+    }
   };
 
   return (
@@ -69,6 +82,7 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
       </div>
 
       {notice && <p className="text-xs font-medium text-[#15803D]">{notice}</p>}
+      {errorNotice && <p className="text-xs font-medium text-[#DC2626]">{errorNotice}</p>}
 
       <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-6">
         {items.map((item) => (

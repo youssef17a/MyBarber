@@ -116,6 +116,8 @@ export default function App() {
             user={user}
             onUserUpdate={setUser}
             onExitToPublic={() => setRoute({ view: 'home' })}
+            onNavigate={setRoute}
+            onBook={setBookingTarget}
             requestedSection={requestedSection}
             onRequestedSectionHandled={() => setRequestedSection(null)}
             chatLaunchTarget={pendingChatTarget}

@@ -398,6 +398,23 @@ export function initDatabase(): void {
       verified_at TEXT,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS barbershop_bonuses (
+      id TEXT PRIMARY KEY,
+      barbershop_id TEXT NOT NULL REFERENCES barbershops(id) ON DELETE CASCADE,
+      bonus_type TEXT NOT NULL, -- commission_discount, fee_credit, plan_credit
+      title TEXT NOT NULL,
+      discount_percent REAL NOT NULL DEFAULT 0,
+      credit_cents INTEGER NOT NULL DEFAULT 0,
+      remaining_credit_cents INTEGER NOT NULL DEFAULT 0,
+      bonus_months INTEGER NOT NULL DEFAULT 0,
+      target_plan_code TEXT,
+      notes TEXT DEFAULT '',
+      expires_at TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      granted_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    );
   `);
 
   const tplNow = new Date().toISOString();
@@ -668,4 +685,12 @@ function seedInitialData(): void {
   `);
   insertRev.run('rev_seed_1', 'bkg_seed_1', 'usr_client_demo', 'pro_javier', 'shop_navaja', 5, 5, 5, 5, 5, null, 'Degradado impecable, puntualidad exacta en Sillón #1 y ambiente espectacular en Chamberí.', pastStart);
   insertRev.run('rev_seed_2', 'bkg_seed_2', 'usr_client_demo', 'pro_sarah', null, 5, 5, 5, 5, 5, 5, 'Servicio a domicilio súper cómodo y limpio. Llegó 5 minutos antes con todo el material esterilizado.', pastStart);
+
+  const bonusExp = new Date(Date.now() + 90 * 86400000).toISOString();
+  const insertBonus = db.prepare(`
+    INSERT OR IGNORE INTO barbershop_bonuses (id, barbershop_id, bonus_type, title, discount_percent, credit_cents, remaining_credit_cents, bonus_months, target_plan_code, notes, expires_at, is_active, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+  `);
+  insertBonus.run('bon_seed_navaja', 'shop_navaja', 'commission_discount', 'Bono Partner Fundador (-25% comisión)', 25, 0, 0, 0, null, 'Reducción comercial del 25% sobre comisiones marketplace.', bonusExp, now);
+  insertBonus.run('bon_seed_atelier', 'shop_atelier', 'fee_credit', 'Crédito Promocional Lanzamiento (20 €)', 0, 2000, 2000, 0, null, 'Saldo bonificado para cubrir comisiones de plataforma.', bonusExp, now);
 }

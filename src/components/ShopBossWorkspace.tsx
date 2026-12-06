@@ -1,5 +1,6 @@
 import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   Calendar,
   Camera,
   Check,
@@ -12,12 +13,23 @@ import {
   Plus,
   Scissors,
   Search,
+  Star,
   Store,
   Trash2,
   UserPlus,
   Users,
 } from 'lucide-react';
-import { BookingRow, ChatLaunchTarget, PaymentRecord, PromotionItem, ServiceItem } from '../types';
+import {
+  BarbershopBonus,
+  BookingRow,
+  ChatLaunchTarget,
+  CommissionRule,
+  PaymentRecord,
+  PromotionItem,
+  ReviewItem,
+  ServiceItem,
+  ShopClientSummary,
+} from '../types';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -85,6 +97,10 @@ export interface ShopOverviewData {
   plans: Array<Record<string, unknown>>;
   financials: { gross_cents: number; net_cents: number; total_bookings: number; completed_bookings: number };
   payments?: PaymentRecord[];
+  bonuses?: BarbershopBonus[];
+  commissionRule?: CommissionRule | null;
+  reviews?: ReviewItem[];
+  clients?: ShopClientSummary[];
 }
 
 interface ShopBossWorkspaceProps {
@@ -247,6 +263,7 @@ export function ShopBossWorkspace({
   const [seatCode, setSeatCode] = useState('');
   const [seatName, setSeatName] = useState('');
   const [confirmDeleteSeatId, setConfirmDeleteSeatId] = useState<string | null>(null);
+  const [clientSearch, setClientSearch] = useState('');
 
   // ---------------- CATALOG: SERVICES & PROMOTIONS STATE ----------------
   const [svcName, setSvcName] = useState('');
@@ -2464,10 +2481,155 @@ export function ShopBossWorkspace({
   }
 
   // =====================================================================
-  // 5. SUSCRIPCIÓN Y PAGOS
+  // 5. CLIENTES Y RESEÑAS DE LA BARBERÍA
   // =====================================================================
+  if (section === 'shop_clients') {
+    const clients = shopData.clients || [];
+    const reviews = shopData.reviews || [];
+    const q = clientSearch.trim().toLowerCase();
+    const filteredClients = clients.filter(
+      (c) => !q || `${c.full_name} ${c.phone || ''} ${c.email} ${c.preferred_cut_notes || ''}`.toLowerCase().includes(q)
+    );
+
+    return (
+      <div className="space-y-6">
+        <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E6E5E1] flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display font-semibold text-[#121316]">Cartera de Clientes de la Barbería ({clients.length})</h2>
+              <p className="text-xs text-[#525866]">Consulta visitas, gasto acumulado, notas de corte preferido y chatea directamente.</p>
+            </div>
+            <input
+              type="text"
+              value={clientSearch}
+              onChange={(e) => setClientSearch(e.target.value)}
+              placeholder="Buscar cliente por nombre, teléfono o notas..."
+              className="px-3 py-1.5 text-xs border border-[#D8D7D2] rounded-lg min-w-[240px]"
+            />
+          </div>
+          {filteredClients.length === 0 ? (
+            <p className="p-6 text-xs text-[#525866] text-center">No hay clientes registrados con este criterio.</p>
+          ) : (
+            <div className="divide-y divide-[#F0EFEA]">
+              {filteredClients.map((c) => (
+                <div key={c.client_user_id} className="p-4 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <div className="space-y-1">
+                    <p className="font-semibold text-[#121316] text-sm">
+                      {c.full_name}{' '}
+                      <span className="font-normal text-[#525866] text-xs">
+                        · {c.phone || c.email}
+                      </span>
+                    </p>
+                    <p className="font-mono-num text-[#525866]">
+                      {c.visits_count} reservas ({c.completed_count} completadas) · Invertido:{' '}
+                      <strong className="text-[#15803D]">{formatEur(c.total_spent_cents)}</strong> · Última cita:{' '}
+                      {new Date(c.last_visit_at).toLocaleDateString(intlLocale)}
+                    </p>
+                    {c.preferred_cut_notes && (
+                      <p className="text-[#9A6B2F] bg-[#FAF7F2] px-2 py-1 rounded inline-block">
+                        Preferencia: {c.preferred_cut_notes}
+                      </p>
+                    )}
+                  </div>
+                  {onStartChat && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onStartChat({
+                          targetUserId: c.client_user_id,
+                          barbershopId: String(shopData.shop.id),
+                          contextType: 'barbershop',
+                          contextLabel: `${c.full_name} · ${String(shopData.shop.name || '')}`,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D8D7D2] rounded-lg hover:border-[#121316] text-[#121316] font-medium cursor-pointer"
+                    >
+                      <MessageSquare className="w-3.5 h-3.5" /> Mensaje
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
+            <h3 className="font-display font-semibold text-[#121316] flex items-center gap-2">
+              <Star className="w-4 h-4 text-[#9A6B2F]" /> Valoraciones Verificadas del Establecimiento ({reviews.length})
+            </h3>
+            <span className="font-mono-num text-xs font-semibold text-[#9A6B2F]">
+              Media {Number(shopData.shop.rating_avg || 0).toFixed(1)} ★
+            </span>
+          </div>
+          {reviews.length === 0 ? (
+            <p className="p-6 text-xs text-[#525866] text-center">Todavía no hay reseñas en tu establecimiento.</p>
+          ) : (
+            <div className="divide-y divide-[#F0EFEA]">
+              {reviews.map((rv) => (
+                <div key={rv.id} className="p-4 space-y-1 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-[#121316]">
+                      {rv.client_name}{' '}
+                      {rv.professional_name && <span className="font-normal text-[#525866]">· atendido por {rv.professional_name}</span>}
+                    </span>
+                    <span className="font-mono-num font-bold text-[#9A6B2F]">{rv.overall_rating}.0 ★</span>
+                  </div>
+                  <p className="text-[#525866]">{rv.comment}</p>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // =====================================================================
+  // 6. SUSCRIPCIÓN, PAGOS Y BONIFICACIONES
+  // =====================================================================
+  const activeBonuses = shopData.bonuses || [];
+  const commRule = shopData.commissionRule;
+
   return (
     <div className="space-y-6">
+      {/* Bonifications & Effective Commission */}
+      <div className="p-5 bg-[#FAF7F2] border border-[#E8DFD1] rounded-xl space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">
+              <Award className="w-4 h-4 text-[#9A6B2F]" /> Condiciones Comerciales y Bonificaciones Concedidas
+            </h2>
+            {commRule && (
+              <p className="text-xs text-[#525866] mt-0.5 font-mono-num">
+                Tarifa aplicada ({commRule.label}): {commRule.new_client_percent}% cliente nuevo · {commRule.recurring_client_percent}% recurrente · 0% agenda directa.
+              </p>
+            )}
+          </div>
+          <span className="px-2.5 py-1 bg-white border border-[#E8DFD1] rounded-md text-[11px] font-mono-num font-semibold text-[#9A6B2F]">
+            {activeBonuses.length} bonificación(es) activa(s)
+          </span>
+        </div>
+
+        {activeBonuses.length === 0 ? (
+          <p className="text-xs text-[#525866]">No tienes bonificaciones activas actualmente.</p>
+        ) : (
+          <div className="grid sm:grid-cols-2 gap-3 text-xs">
+            {activeBonuses.map((b) => (
+              <div key={b.id} className="p-3 bg-white border border-[#E6E5E1] rounded-lg space-y-1">
+                <p className="font-semibold text-[#121316]">{b.title}</p>
+                <p className="font-mono-num text-[#15803D] font-medium">
+                  {b.bonus_type === 'commission_discount' && `-${b.discount_percent}% de descuento en comisiones`}
+                  {b.bonus_type === 'fee_credit' && `Saldo disponible: ${formatEur(b.remaining_credit_cents)} (de ${formatEur(b.credit_cents)})`}
+                  {b.bonus_type === 'plan_credit' && `${b.bonus_months} mes(es) bonificado(s) en plan ${(b.target_plan_code || '').toUpperCase()}`}
+                </p>
+                {b.notes && <p className="text-[11px] text-[#525866]">{b.notes}</p>}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
       <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="font-display font-semibold text-[#121316]">Stripe Connect (Pagos Marketplace)</h2>

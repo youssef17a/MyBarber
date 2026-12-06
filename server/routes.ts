@@ -1467,8 +1467,9 @@ export function createApiRouter() {
       const servicePriceCents = Number(service.price_cents);
       const totalCents = Math.max(0, servicePriceCents + travelFeeCents - discountCents);
 
-      // Compute marketplace commission on backend
+      // Compute marketplace commission on backend (shop custom rule -> modality rule -> active barbershop bonuses)
       let commissionPercent = 0;
+      let appliedBonusFeeCreditCents = 0;
       if (bookingSource !== 'shop_direct_agenda') {
         const priorCount = (
           db
@@ -1478,14 +1479,67 @@ export function createApiRouter() {
             )
             .get(req.session!.uid, professionalId) as { c: number }
         ).c;
-        const ruleScope = targetModality === 'home' ? 'home_service' : 'global';
-        const rule = db
-          .prepare(`SELECT new_client_percent, recurring_client_percent FROM commission_rules WHERE scope = ? AND is_active = 1`)
-          .get(ruleScope) as { new_client_percent: number; recurring_client_percent: number } | undefined;
+        let rule: { new_client_percent: number; recurring_client_percent: number } | undefined;
+        if (resolvedShopId) {
+          rule = db
+            .prepare(
+              `SELECT new_client_percent, recurring_client_percent
+               FROM commission_rules
+               WHERE scope = 'barbershop' AND target_id = ? AND is_active = 1
+               LIMIT 1`
+            )
+            .get(resolvedShopId) as { new_client_percent: number; recurring_client_percent: number } | undefined;
+        }
+        if (!rule) {
+          const ruleScope = targetModality === 'home' ? 'home_service' : 'global';
+          rule = db
+            .prepare(`SELECT new_client_percent, recurring_client_percent FROM commission_rules WHERE scope = ? AND is_active = 1`)
+            .get(ruleScope) as { new_client_percent: number; recurring_client_percent: number } | undefined;
+        }
         commissionPercent = priorCount === 0 ? (rule?.new_client_percent ?? 12) : (rule?.recurring_client_percent ?? 5);
+
+        if (resolvedShopId) {
+          const nowIso = new Date().toISOString();
+          const discBonus = db
+            .prepare(
+              `SELECT MAX(discount_percent) as max_pct
+               FROM barbershop_bonuses
+               WHERE barbershop_id = ? AND bonus_type = 'commission_discount' AND is_active = 1
+                 AND (expires_at IS NULL OR expires_at = '' OR expires_at >= ?)`
+            )
+            .get(resolvedShopId, nowIso) as { max_pct: number | null } | undefined;
+          if (discBonus?.max_pct && discBonus.max_pct > 0) {
+            const pct = Math.min(100, Math.max(0, Number(discBonus.max_pct)));
+            commissionPercent = Math.round(commissionPercent * (1 - pct / 100) * 100) / 100;
+          }
+        }
       }
 
-      const platformFeeCents = Math.round((totalCents * commissionPercent) / 100);
+      let platformFeeCents = Math.round((totalCents * commissionPercent) / 100);
+      if (resolvedShopId && platformFeeCents > 0) {
+        const nowIso = new Date().toISOString();
+        const creditBonuses = db
+          .prepare(
+            `SELECT id, remaining_credit_cents
+             FROM barbershop_bonuses
+             WHERE barbershop_id = ? AND bonus_type = 'fee_credit' AND is_active = 1 AND remaining_credit_cents > 0
+               AND (expires_at IS NULL OR expires_at = '' OR expires_at >= ?)
+             ORDER BY created_at ASC`
+          )
+          .all(resolvedShopId, nowIso) as Array<{ id: string; remaining_credit_cents: number }>;
+        for (const cb of creditBonuses) {
+          if (platformFeeCents <= 0) break;
+          const used = Math.min(platformFeeCents, Number(cb.remaining_credit_cents));
+          if (used > 0) {
+            platformFeeCents -= used;
+            appliedBonusFeeCreditCents += used;
+            db.prepare('UPDATE barbershop_bonuses SET remaining_credit_cents = remaining_credit_cents - ? WHERE id = ?').run(
+              used,
+              cb.id
+            );
+          }
+        }
+      }
       const sellerNetCents = totalCents - platformFeeCents;
       const mode = paymentMode || (targetModality === 'home' ? 'home_prepaid' : 'online_full');
       const isOnlinePay = mode === 'online_full' || mode === 'deposit' || mode === 'home_prepaid';
@@ -1592,6 +1646,7 @@ export function createApiRouter() {
           seatName: matchedSlot.seatName,
           totalCents,
           paymentStatus: payStatus,
+          bonusFeeCreditAppliedCents: appliedBonusFeeCreditCents,
         },
       });
     } catch (err) {
@@ -1606,7 +1661,7 @@ export function createApiRouter() {
     let rows: Array<Record<string, unknown>> = [];
 
     const baseSelect = `
-      SELECT bk.*, u.full_name as client_name, u.phone as client_phone,
+      SELECT bk.*, u.full_name as client_name, u.phone as client_phone, u.preferred_cut_notes as client_cut_notes,
              p.display_name as professional_name, p.slug as professional_slug,
              s.name as service_name, s.duration_minutes,
              bs.name as barbershop_name, br.name as branch_name, st.name as seat_name,
@@ -1845,20 +1900,76 @@ export function createApiRouter() {
   router.get('/client/dashboard', requireAuth, (req: AuthRequest, res) => {
     const uid = req.session!.uid;
     const favs = db.prepare('SELECT * FROM favorites WHERE client_user_id = ?').all(uid);
+    const favoriteShops = db
+      .prepare(
+        `SELECT f.id as favorite_id, bs.id, bs.slug, bs.name, bs.logo_url, bs.rating_avg, bs.rating_count,
+                br.city, br.address_line
+         FROM favorites f
+         JOIN barbershops bs ON f.target_type = 'barbershop' AND f.target_id = bs.id
+         LEFT JOIN branches br ON br.barbershop_id = bs.id AND br.is_primary = 1
+         WHERE f.client_user_id = ? AND bs.status = 'active'
+         ORDER BY f.created_at DESC`
+      )
+      .all(uid);
+    const favoritePros = db
+      .prepare(
+        `SELECT f.id as favorite_id, p.id, p.slug, p.display_name, p.avatar_url, p.work_mode, p.home_base_city, p.rating_avg, p.rating_count
+         FROM favorites f
+         JOIN professionals p ON f.target_type = 'professional' AND f.target_id = p.id
+         WHERE f.client_user_id = ?
+         ORDER BY f.created_at DESC`
+      )
+      .all(uid);
+    const waitlist = db
+      .prepare(
+        `SELECT wl.*, p.display_name as professional_name, p.slug as professional_slug,
+                s.name as service_name, bs.name as barbershop_name
+         FROM waitlist_entries wl
+         JOIN professionals p ON p.id = wl.professional_id
+         JOIN services s ON s.id = wl.service_id
+         LEFT JOIN barbershops bs ON bs.id = wl.barbershop_id
+         WHERE wl.client_user_id = ?
+         ORDER BY wl.created_at DESC`
+      )
+      .all(uid);
     const notifications = db
-      .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 20')
+      .prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 30')
       .all(uid);
     const payments = db
       .prepare(
-        `SELECT py.*, bk.booking_code, s.name as service_name
+        `SELECT py.*, bk.booking_code, bk.starts_at as booking_starts_at, bk.modality,
+                s.name as service_name, bs.name as barbershop_name, p.display_name as professional_name
          FROM payments py
          JOIN bookings bk ON bk.id = py.booking_id
          JOIN services s ON s.id = bk.service_id
+         JOIN professionals p ON p.id = bk.professional_id
+         LEFT JOIN barbershops bs ON bs.id = bk.barbershop_id
          WHERE bk.client_user_id = ? ORDER BY py.created_at DESC`
       )
       .all(uid);
-    const coupons = db.prepare('SELECT * FROM promotions WHERE is_active = 1').all();
-    res.json({ favorites: favs, notifications, payments, coupons });
+    const nowIso = new Date().toISOString();
+    const coupons = db
+      .prepare(
+        `SELECT pr.*, bs.name as barbershop_name, p.display_name as professional_name
+         FROM promotions pr
+         LEFT JOIN barbershops bs ON bs.id = pr.barbershop_id
+         LEFT JOIN professionals p ON p.id = pr.professional_id
+         WHERE pr.is_active = 1 AND pr.ends_at >= ?
+         ORDER BY pr.discount_percent DESC`
+      )
+      .all(nowIso);
+    res.json({ favorites: favs, favoriteShops, favoritePros, waitlist, notifications, payments, coupons });
+  });
+
+  router.delete('/client/waitlist/:id', requireAuth, (req: AuthRequest, res) => {
+    const info = db
+      .prepare('DELETE FROM waitlist_entries WHERE id = ? AND client_user_id = ?')
+      .run(req.params.id, req.session!.uid);
+    if (!info.changes) {
+      res.status(404).json({ error: 'Entrada de lista de espera no encontrada.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   router.patch('/client/profile', requireAuth, (req: AuthRequest, res) => {
@@ -1872,7 +1983,7 @@ export function createApiRouter() {
       `UPDATE users SET full_name = COALESCE(?, full_name), phone = COALESCE(?, phone),
        preferred_cut_notes = COALESCE(?, preferred_cut_notes), default_city = COALESCE(?, default_city)
        WHERE id = ?`
-    ).run(fullName || null, phone || null, preferredCutNotes ?? null, defaultCity || null, req.session!.uid);
+    ).run(fullName?.trim() || null, phone !== undefined ? phone.trim() : null, preferredCutNotes ?? null, defaultCity?.trim() || null, req.session!.uid);
     res.json({ ok: true });
   });
 
@@ -1901,12 +2012,22 @@ export function createApiRouter() {
       res.status(404).json({ error: 'Perfil profesional no encontrado.' });
       return;
     }
-    const services = db.prepare('SELECT * FROM services WHERE professional_id = ?').all(String(pro.id));
-    const schedules = db.prepare('SELECT * FROM schedules WHERE professional_id = ? ORDER BY weekday ASC').all(String(pro.id));
-    const blocks = db.prepare('SELECT * FROM schedule_blocks WHERE professional_id = ? ORDER BY starts_at DESC').all(String(pro.id));
+    const proId = String(pro.id);
+    const services = db.prepare('SELECT * FROM services WHERE professional_id = ?').all(proId);
+    const schedules = db.prepare('SELECT * FROM schedules WHERE professional_id = ? ORDER BY weekday ASC').all(proId);
+    const blocks = db.prepare('SELECT * FROM schedule_blocks WHERE professional_id = ? ORDER BY starts_at DESC').all(proId);
     const portfolio = db
       .prepare('SELECT * FROM portfolio_items WHERE professional_id = ? ORDER BY sort_order ASC, created_at DESC')
-      .all(String(pro.id));
+      .all(proId);
+    const reviews = db
+      .prepare(
+        `SELECT rv.*, u.full_name as client_name
+         FROM reviews rv
+         JOIN users u ON u.id = rv.client_user_id
+         WHERE rv.professional_id = ? AND rv.moderation_status = 'approved'
+         ORDER BY rv.created_at DESC`
+      )
+      .all(proId);
     const earnings = db
       .prepare(
         `SELECT COALESCE(SUM(total_cents), 0) as gross_cents,
@@ -1915,9 +2036,9 @@ export function createApiRouter() {
                 COUNT(*) as completed_count
          FROM bookings WHERE professional_id = ? AND status = 'completed'`
       )
-      .get(String(pro.id));
+      .get(proId);
 
-    res.json({ pro, services, schedules, blocks, portfolio, earnings });
+    res.json({ pro, services, schedules, blocks, portfolio, reviews, earnings });
   });
 
   router.patch('/pro/profile', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
@@ -1931,6 +2052,7 @@ export function createApiRouter() {
     const {
       displayName,
       bio,
+      yearsExperience,
       specialties,
       homeServiceEnabled,
       homeBaseCity,
@@ -1940,10 +2062,23 @@ export function createApiRouter() {
       coverageZones,
     } = req.body as Record<string, unknown>;
 
+    const specJson = Array.isArray(specialties)
+      ? JSON.stringify(specialties)
+      : typeof specialties === 'string'
+      ? JSON.stringify(specialties.split(',').map((s) => s.trim()).filter(Boolean))
+      : null;
+
+    const zonesJson = Array.isArray(coverageZones)
+      ? JSON.stringify(coverageZones)
+      : typeof coverageZones === 'string'
+      ? JSON.stringify(coverageZones.split(',').map((s) => s.trim()).filter(Boolean))
+      : null;
+
     db.prepare(
       `UPDATE professionals SET
         display_name = COALESCE(?, display_name),
         bio = COALESCE(?, bio),
+        years_experience = COALESCE(?, years_experience),
         specialties_json = COALESCE(?, specialties_json),
         home_service_enabled = COALESCE(?, home_service_enabled),
         home_base_city = COALESCE(?, home_base_city),
@@ -1953,23 +2088,60 @@ export function createApiRouter() {
         coverage_zones_json = COALESCE(?, coverage_zones_json)
        WHERE id = ?`
     ).run(
-      displayName ? String(displayName) : null,
-      bio ? String(bio) : null,
-      Array.isArray(specialties) ? JSON.stringify(specialties) : null,
+      displayName ? String(displayName).trim() : null,
+      bio !== undefined ? String(bio).trim() : null,
+      typeof yearsExperience === 'number' && Number.isFinite(yearsExperience) ? Math.max(0, Math.round(yearsExperience)) : null,
+      specJson,
       typeof homeServiceEnabled === 'boolean' ? (homeServiceEnabled ? 1 : 0) : null,
-      homeBaseCity ? String(homeBaseCity) : null,
-      typeof maxRadiusKm === 'number' ? maxRadiusKm : null,
-      typeof travelFeeCents === 'number' ? travelFeeCents : null,
-      typeof minAdvanceMinutes === 'number' ? minAdvanceMinutes : null,
-      Array.isArray(coverageZones) ? JSON.stringify(coverageZones) : null,
+      homeBaseCity ? String(homeBaseCity).trim() : null,
+      typeof maxRadiusKm === 'number' && Number.isFinite(maxRadiusKm) ? Math.max(1, Math.round(maxRadiusKm)) : null,
+      typeof travelFeeCents === 'number' && Number.isFinite(travelFeeCents) ? Math.max(0, Math.round(travelFeeCents)) : null,
+      typeof minAdvanceMinutes === 'number' && Number.isFinite(minAdvanceMinutes) ? Math.max(15, Math.round(minAdvanceMinutes)) : null,
+      zonesJson,
       pro.id
     );
     res.json({ ok: true });
   });
 
+  router.post(
+    '/pro/avatar',
+    requireAuth,
+    requireRoles('barber', 'independent_pro'),
+    upload.single('file'),
+    (req: AuthRequest, res) => {
+      const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+        | { id: string }
+        | undefined;
+      if (!pro) {
+        res.status(404).json({ error: 'Perfil no encontrado.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'Selecciona una imagen JPG, PNG o WebP.' });
+        return;
+      }
+      const detected = detectRealMediaMime(req.file.buffer);
+      if (!detected || detected.mediaType !== 'image') {
+        res.status(400).json({ error: 'Solo se permiten imágenes reales JPG, PNG o WebP.' });
+        return;
+      }
+      const filename = `pro_${crypto.randomUUID()}.${detected.ext}`;
+      const absTarget = path.resolve(PROFILE_UPLOADS_DIR, path.basename(filename));
+      if (!absTarget.startsWith(PROFILE_UPLOADS_DIR + path.sep)) {
+        res.status(400).json({ error: 'Ruta de archivo inválida.' });
+        return;
+      }
+      fs.writeFileSync(absTarget, req.file.buffer);
+      const url = `/uploads/profiles/${filename}`;
+      db.prepare('UPDATE professionals SET avatar_url = ? WHERE id = ?').run(url, pro.id);
+      db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(url, req.session!.uid);
+      res.status(201).json({ ok: true, avatarUrl: url });
+    }
+  );
+
   router.post('/pro/services', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
-    const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(req.session!.uid) as
-      | { id: string }
+    const pro = db.prepare('SELECT id, work_mode FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+      | { id: string; work_mode: string }
       | undefined;
     if (!pro) {
       res.status(404).json({ error: 'Perfil no encontrado.' });
@@ -1983,16 +2155,143 @@ export function createApiRouter() {
       priceCents?: number;
       modality?: string;
     };
-    if (!name || !durationMinutes || priceCents === undefined) {
-      res.status(400).json({ error: 'Nombre, duración y precio son obligatorios.' });
+    if (!name || !durationMinutes || priceCents === undefined || Number(durationMinutes) <= 0 || Number(priceCents) < 0) {
+      res.status(400).json({ error: 'Nombre, duración (>0) y precio (>=0) son obligatorios.' });
       return;
     }
+    const allowedMod = ['shop', 'home', 'both'].includes(modality || '') ? modality! : pro.work_mode === 'shop' ? 'shop' : 'home';
     const id = `svc_${crypto.randomUUID()}`;
     db.prepare(
       `INSERT INTO services (id, professional_id, category, name, description, duration_minutes, price_cents, modality)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(id, pro.id, category || 'Degradados', name.trim(), description || '', Number(durationMinutes), Number(priceCents), modality || 'home');
+    ).run(id, pro.id, category || 'Degradados', name.trim(), description || '', Math.round(Number(durationMinutes)), Math.round(Number(priceCents)), allowedMod);
     res.status(201).json({ id });
+  });
+
+  router.patch('/pro/services/:id', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
+    const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!pro) {
+      res.status(404).json({ error: 'Perfil no encontrado.' });
+      return;
+    }
+    const existing = db.prepare('SELECT id FROM services WHERE id = ? AND professional_id = ?').get(req.params.id, pro.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Servicio no encontrado en tu perfil.' });
+      return;
+    }
+    const { name, category, durationMinutes, priceCents, modality, isActive } = req.body as {
+      name?: string;
+      category?: string;
+      durationMinutes?: number;
+      priceCents?: number;
+      modality?: string;
+      isActive?: boolean;
+    };
+    if (durationMinutes !== undefined && (!Number.isFinite(Number(durationMinutes)) || Number(durationMinutes) <= 0)) {
+      res.status(400).json({ error: 'Duración inválida.' });
+      return;
+    }
+    if (priceCents !== undefined && (!Number.isFinite(Number(priceCents)) || Number(priceCents) < 0)) {
+      res.status(400).json({ error: 'Precio inválido.' });
+      return;
+    }
+    db.prepare(
+      `UPDATE services SET
+        name = COALESCE(?, name),
+        category = COALESCE(?, category),
+        duration_minutes = COALESCE(?, duration_minutes),
+        price_cents = COALESCE(?, price_cents),
+        modality = COALESCE(?, modality),
+        is_active = COALESCE(?, is_active)
+       WHERE id = ? AND professional_id = ?`
+    ).run(
+      name ? name.trim() : null,
+      category || null,
+      durationMinutes !== undefined ? Math.round(Number(durationMinutes)) : null,
+      priceCents !== undefined ? Math.round(Number(priceCents)) : null,
+      modality && ['shop', 'home', 'both'].includes(modality) ? modality : null,
+      typeof isActive === 'boolean' ? (isActive ? 1 : 0) : null,
+      req.params.id,
+      pro.id
+    );
+    res.json({ ok: true });
+  });
+
+  router.delete('/pro/services/:id', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
+    const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!pro) {
+      res.status(404).json({ error: 'Perfil no encontrado.' });
+      return;
+    }
+    const existing = db.prepare('SELECT id FROM services WHERE id = ? AND professional_id = ?').get(req.params.id, pro.id);
+    if (!existing) {
+      res.status(404).json({ error: 'Servicio no encontrado en tu perfil.' });
+      return;
+    }
+    const hasBookings = db.prepare('SELECT id FROM bookings WHERE service_id = ? LIMIT 1').get(req.params.id);
+    if (hasBookings) {
+      db.prepare('UPDATE services SET is_active = 0 WHERE id = ? AND professional_id = ?').run(req.params.id, pro.id);
+    } else {
+      db.prepare('DELETE FROM services WHERE id = ? AND professional_id = ?').run(req.params.id, pro.id);
+    }
+    res.json({ ok: true });
+  });
+
+  router.put('/pro/schedules', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
+    const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!pro) {
+      res.status(404).json({ error: 'Perfil no encontrado.' });
+      return;
+    }
+    const { days } = req.body as {
+      days?: Array<{
+        weekday: number;
+        enabled: boolean;
+        start_time: string;
+        end_time: string;
+        break_start?: string | null;
+        break_end?: string | null;
+      }>;
+    };
+    if (!Array.isArray(days)) {
+      res.status(400).json({ error: 'Formato de horario semanal inválido.' });
+      return;
+    }
+    const emp = db
+      .prepare('SELECT branch_id FROM employees WHERE professional_id = ? LIMIT 1')
+      .get(pro.id) as { branch_id: string } | undefined;
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare('DELETE FROM schedules WHERE professional_id = ?').run(pro.id);
+      const ins = db.prepare(
+        `INSERT INTO schedules (id, professional_id, branch_id, weekday, start_time, end_time, break_start, break_end)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+      );
+      for (const d of days) {
+        if (!d.enabled || d.weekday < 0 || d.weekday > 6) continue;
+        ins.run(
+          `sch_${crypto.randomUUID()}`,
+          pro.id,
+          emp?.branch_id || null,
+          d.weekday,
+          d.start_time || '09:30',
+          d.end_time || '20:30',
+          d.break_start || null,
+          d.break_end || null
+        );
+      }
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo guardar el horario: ${(err as Error).message}` });
+    }
   });
 
   router.post('/pro/blocks', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
@@ -2016,8 +2315,26 @@ export function createApiRouter() {
     const id = `blk_${crypto.randomUUID()}`;
     db.prepare(
       `INSERT INTO schedule_blocks (id, professional_id, reason, starts_at, ends_at, notes) VALUES (?, ?, ?, ?, ?, ?)`
-    ).run(id, pro.id, reason, startsAt, endsAt, notes || '');
+    ).run(id, pro.id, reason.trim(), startsAt, endsAt, notes || '');
     res.status(201).json({ id });
+  });
+
+  router.delete('/pro/blocks/:id', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
+    const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+      | { id: string }
+      | undefined;
+    if (!pro) {
+      res.status(404).json({ error: 'Perfil no encontrado.' });
+      return;
+    }
+    const info = db
+      .prepare('DELETE FROM schedule_blocks WHERE id = ? AND professional_id = ?')
+      .run(req.params.id, pro.id);
+    if (!info.changes) {
+      res.status(404).json({ error: 'Bloqueo no encontrado.' });
+      return;
+    }
+    res.json({ ok: true });
   });
 
   // ---------------- BARBERSHOP ADMIN PANEL (STRICT TENANT ISOLATION) ----------------
@@ -2074,8 +2391,64 @@ export function createApiRouter() {
          LIMIT 60`
       )
       .all(shopId);
+    const bonuses = db
+      .prepare(
+        `SELECT * FROM barbershop_bonuses
+         WHERE barbershop_id = ? AND is_active = 1
+         ORDER BY created_at DESC`
+      )
+      .all(shopId);
+    const commissionRule =
+      db
+        .prepare(
+          `SELECT * FROM commission_rules
+           WHERE scope = 'barbershop' AND target_id = ? AND is_active = 1
+           LIMIT 1`
+        )
+        .get(shopId) ||
+      db.prepare(`SELECT * FROM commission_rules WHERE scope = 'global' AND is_active = 1 LIMIT 1`).get();
+    const reviews = db
+      .prepare(
+        `SELECT rv.*, u.full_name as client_name, p.display_name as professional_name
+         FROM reviews rv
+         JOIN users u ON u.id = rv.client_user_id
+         JOIN professionals p ON p.id = rv.professional_id
+         WHERE rv.barbershop_id = ? AND rv.moderation_status = 'approved'
+         ORDER BY rv.created_at DESC
+         LIMIT 50`
+      )
+      .all(shopId);
+    const clients = db
+      .prepare(
+        `SELECT u.id as client_user_id, u.full_name, u.phone, u.email, u.preferred_cut_notes,
+                COUNT(bk.id) as visits_count,
+                SUM(CASE WHEN bk.status = 'completed' THEN 1 ELSE 0 END) as completed_count,
+                COALESCE(SUM(CASE WHEN bk.status != 'canceled' AND bk.status != 'refunded' THEN bk.total_cents ELSE 0 END), 0) as total_spent_cents,
+                MAX(bk.starts_at) as last_visit_at
+         FROM bookings bk
+         JOIN users u ON u.id = bk.client_user_id
+         WHERE bk.barbershop_id = ?
+         GROUP BY u.id
+         ORDER BY last_visit_at DESC`
+      )
+      .all(shopId);
 
-    res.json({ shop, branches, seats, services, employees, employeeSchedules, promotions, plans, financials, payments });
+    res.json({
+      shop,
+      branches,
+      seats,
+      services,
+      employees,
+      employeeSchedules,
+      promotions,
+      plans,
+      financials,
+      payments,
+      bonuses,
+      commissionRule,
+      reviews,
+      clients,
+    });
   });
 
   router.patch('/shop/profile', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
@@ -3131,7 +3504,38 @@ export function createApiRouter() {
     const barbershops = db.prepare('SELECT * FROM barbershops ORDER BY created_at DESC').all();
     const professionals = db.prepare('SELECT * FROM professionals ORDER BY created_at DESC').all();
     const plans = db.prepare('SELECT * FROM subscription_plans ORDER BY monthly_price_cents ASC').all();
-    const commissions = db.prepare('SELECT * FROM commission_rules').all();
+    const commissions = db
+      .prepare(
+        `SELECT cr.*, bs.name as barbershop_name
+         FROM commission_rules cr
+         LEFT JOIN barbershops bs ON cr.scope = 'barbershop' AND cr.target_id = bs.id
+         ORDER BY CASE cr.scope WHEN 'global' THEN 0 WHEN 'home_service' THEN 1 ELSE 2 END, cr.label ASC`
+      )
+      .all();
+    const bonuses = db
+      .prepare(
+        `SELECT b.*, bs.name as barbershop_name, bs.plan_code as current_plan_code
+         FROM barbershop_bonuses b
+         JOIN barbershops bs ON bs.id = b.barbershop_id
+         ORDER BY b.created_at DESC`
+      )
+      .all();
+    const shopBalances = db
+      .prepare(
+        `SELECT bs.id, bs.name, bs.plan_code, bs.subscription_status, bs.status,
+                COUNT(DISTINCT bk.id) as booking_count,
+                COALESCE(SUM(CASE WHEN py.status = 'succeeded' AND py.type = 'booking' THEN py.amount_cents ELSE 0 END), 0) as gross_cents,
+                COALESCE(SUM(CASE WHEN py.status = 'succeeded' AND py.type = 'booking' THEN py.platform_fee_cents ELSE 0 END), 0) as fee_cents,
+                COALESCE(SUM(CASE WHEN py.status = 'succeeded' AND py.type = 'booking' THEN py.seller_net_cents ELSE 0 END), 0) as net_cents,
+                COALESCE(SUM(CASE WHEN py.status = 'succeeded' AND py.type = 'subscription' THEN py.amount_cents ELSE 0 END), 0) as sub_paid_cents,
+                (SELECT COUNT(*) FROM barbershop_bonuses b WHERE b.barbershop_id = bs.id AND b.is_active = 1) as active_bonuses_count
+         FROM barbershops bs
+         LEFT JOIN bookings bk ON bk.barbershop_id = bs.id
+         LEFT JOIN payments py ON py.barbershop_id = bs.id
+         GROUP BY bs.id
+         ORDER BY gross_cents DESC, bs.name ASC`
+      )
+      .all();
     const payments = db
       .prepare(
         `SELECT py.*, bk.booking_code, bs.name as barbershop_name, u.full_name as client_name, u.email as client_email
@@ -3140,7 +3544,7 @@ export function createApiRouter() {
          LEFT JOIN barbershops bs ON bs.id = py.barbershop_id
          LEFT JOIN users u ON u.id = bk.client_user_id
          ORDER BY py.created_at DESC
-         LIMIT 100`
+         LIMIT 150`
       )
       .all();
     const reports = db
@@ -3227,6 +3631,8 @@ export function createApiRouter() {
       professionals,
       plans,
       commissions,
+      bonuses,
+      shopBalances,
       payments,
       reports,
       auditLogs,
@@ -3259,6 +3665,7 @@ export function createApiRouter() {
     db.prepare(`DELETE FROM bookings WHERE id IN (${bookingSubquery})`).run(shopId, shopId, shopId, shopId);
     db.prepare(`DELETE FROM portfolio_items WHERE barbershop_id = ?`).run(shopId);
     db.prepare(`DELETE FROM favorites WHERE target_type = 'barbershop' AND target_id = ?`).run(shopId);
+    db.prepare(`DELETE FROM commission_rules WHERE scope = 'barbershop' AND target_id = ?`).run(shopId);
     db.prepare(`DELETE FROM barbershops WHERE id = ?`).run(shopId);
   }
 
@@ -3442,31 +3849,358 @@ export function createApiRouter() {
     }
   });
 
-  router.patch('/superadmin/commissions/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
-    const { newClientPercent, recurringClientPercent } = req.body as {
+  router.post('/superadmin/commissions', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const { scope, targetId, label, newClientPercent, recurringClientPercent, directAgendaPercent } = req.body as {
+      scope?: string;
+      targetId?: string;
+      label?: string;
       newClientPercent?: number;
       recurringClientPercent?: number;
+      directAgendaPercent?: number;
     };
+    if (scope !== 'barbershop' || !targetId) {
+      res.status(400).json({ error: 'Selecciona una barbería válida para crear una comisión personalizada.' });
+      return;
+    }
+    const shop = db.prepare('SELECT id, name FROM barbershops WHERE id = ?').get(targetId) as
+      | { id: string; name: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const clampPct = (v: unknown, def: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n * 100) / 100)) : def;
+    };
+    const nPct = clampPct(newClientPercent, 8);
+    const rPct = clampPct(recurringClientPercent, 3);
+    const dPct = clampPct(directAgendaPercent, 0);
+    const cleanLabel = (label || `Tarifa especial · ${shop.name}`).trim();
+
+    const existing = db
+      .prepare("SELECT id FROM commission_rules WHERE scope = 'barbershop' AND target_id = ?")
+      .get(shop.id) as { id: string } | undefined;
+    if (existing) {
+      db.prepare(
+        `UPDATE commission_rules SET label = ?, new_client_percent = ?, recurring_client_percent = ?, direct_agenda_percent = ?, is_active = 1 WHERE id = ?`
+      ).run(cleanLabel, nPct, rPct, dPct, existing.id);
+      logAudit(req.session!.uid, 'upsert_commission', 'commission_rule', existing.id, shop.name, { nPct, rPct });
+      res.json({ id: existing.id, updated: true });
+      return;
+    }
+
+    const id = `comm_${crypto.randomUUID()}`;
     db.prepare(
-      `UPDATE commission_rules SET new_client_percent = ?, recurring_client_percent = ? WHERE id = ?`
-    ).run(Number(newClientPercent), Number(recurringClientPercent), req.params.id);
+      `INSERT INTO commission_rules (id, scope, target_id, label, new_client_percent, recurring_client_percent, direct_agenda_percent, is_active)
+       VALUES (?, 'barbershop', ?, ?, ?, ?, ?, 1)`
+    ).run(id, shop.id, cleanLabel, nPct, rPct, dPct);
+    logAudit(req.session!.uid, 'create_commission', 'commission_rule', id, shop.name, { nPct, rPct });
+    res.status(201).json({ id });
+  });
+
+  router.patch('/superadmin/commissions/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT * FROM commission_rules WHERE id = ?').get(req.params.id) as
+      | { id: string; label: string; new_client_percent: number; recurring_client_percent: number; direct_agenda_percent: number; is_active: number }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Regla de comisión no encontrada.' });
+      return;
+    }
+    const { label, newClientPercent, recurringClientPercent, directAgendaPercent, isActive } = req.body as {
+      label?: string;
+      newClientPercent?: number;
+      recurringClientPercent?: number;
+      directAgendaPercent?: number;
+      isActive?: boolean;
+    };
+    const clampPct = (v: unknown, def: number) => {
+      if (v === undefined) return def;
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n * 100) / 100)) : def;
+    };
+    const nPct = clampPct(newClientPercent, existing.new_client_percent);
+    const rPct = clampPct(recurringClientPercent, existing.recurring_client_percent);
+    const dPct = clampPct(directAgendaPercent, existing.direct_agenda_percent);
+
+    db.prepare(
+      `UPDATE commission_rules SET label = ?, new_client_percent = ?, recurring_client_percent = ?, direct_agenda_percent = ?, is_active = ? WHERE id = ?`
+    ).run(
+      label ? label.trim() : existing.label,
+      nPct,
+      rPct,
+      dPct,
+      typeof isActive === 'boolean' ? (isActive ? 1 : 0) : existing.is_active,
+      req.params.id
+    );
     logAudit(req.session!.uid, 'update_commission', 'commission_rule', req.params.id, null, {
-      newClientPercent,
-      recurringClientPercent,
+      newClientPercent: nPct,
+      recurringClientPercent: rPct,
     });
     res.json({ ok: true });
   });
 
-  router.patch('/superadmin/plans/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
-    const { monthlyPriceCents, maxBranches, maxProfessionals } = req.body as {
+  router.delete('/superadmin/commissions/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    if (req.params.id === 'comm_global' || req.params.id === 'comm_home') {
+      res.status(400).json({ error: 'Las reglas base globales no pueden eliminarse, pero sí editarse.' });
+      return;
+    }
+    const info = db.prepare('DELETE FROM commission_rules WHERE id = ?').run(req.params.id);
+    if (!info.changes) {
+      res.status(404).json({ error: 'Regla de comisión no encontrada.' });
+      return;
+    }
+    logAudit(req.session!.uid, 'delete_commission', 'commission_rule', req.params.id);
+    res.json({ ok: true });
+  });
+
+  router.post('/superadmin/plans', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const { code, name, tagline, monthlyPriceCents, vatRate, maxBranches, maxProfessionals, storageQuotaMb } = req.body as {
+      code?: string;
+      name?: string;
+      tagline?: string;
       monthlyPriceCents?: number;
+      vatRate?: number;
       maxBranches?: number;
       maxProfessionals?: number;
+      storageQuotaMb?: number;
     };
+    const cleanCode = (code || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    if (!cleanCode || !name?.trim()) {
+      res.status(400).json({ error: 'Código y nombre del plan son obligatorios.' });
+      return;
+    }
+    const dup = db.prepare('SELECT id FROM subscription_plans WHERE code = ?').get(cleanCode);
+    if (dup) {
+      res.status(409).json({ error: 'Ya existe un plan con ese código.' });
+      return;
+    }
+    const id = `plan_${crypto.randomUUID()}`;
+    const price = Math.max(0, Math.round(Number(monthlyPriceCents || 0)));
+    const vat = Math.min(50, Math.max(0, Number(vatRate ?? 21)));
+    const branches = Math.max(1, Math.round(Number(maxBranches || 1)));
+    const pros = Math.max(1, Math.round(Number(maxProfessionals || 5)));
+    const quota = Math.max(100, Math.round(Number(storageQuotaMb || 2048)));
+
     db.prepare(
-      `UPDATE subscription_plans SET monthly_price_cents = ?, max_branches = ?, max_professionals = ? WHERE id = ?`
-    ).run(Number(monthlyPriceCents), Number(maxBranches), Number(maxProfessionals), req.params.id);
+      `INSERT INTO subscription_plans (id, code, name, tagline, monthly_price_cents, vat_rate, max_branches, max_professionals, storage_quota_mb, features_json, is_active)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
+    ).run(
+      id,
+      cleanCode,
+      name.trim().toUpperCase(),
+      (tagline || 'Plan comercial personalizado').trim(),
+      price,
+      vat,
+      branches,
+      pros,
+      quota,
+      JSON.stringify([`Hasta ${branches} sedes`, `Hasta ${pros} peluqueros`, `${quota} MB almacenamiento`])
+    );
+    logAudit(req.session!.uid, 'create_plan', 'subscription_plan', id, cleanCode);
+    res.status(201).json({ id, code: cleanCode });
+  });
+
+  router.patch('/superadmin/plans/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT * FROM subscription_plans WHERE id = ?').get(req.params.id) as
+      | Record<string, unknown>
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Plan no encontrado.' });
+      return;
+    }
+    const { name, tagline, monthlyPriceCents, vatRate, maxBranches, maxProfessionals, storageQuotaMb, isActive } = req.body as {
+      name?: string;
+      tagline?: string;
+      monthlyPriceCents?: number;
+      vatRate?: number;
+      maxBranches?: number;
+      maxProfessionals?: number;
+      storageQuotaMb?: number;
+      isActive?: boolean;
+    };
+    const nextPrice =
+      monthlyPriceCents !== undefined && Number.isFinite(Number(monthlyPriceCents))
+        ? Math.max(0, Math.round(Number(monthlyPriceCents)))
+        : Number(existing.monthly_price_cents);
+    const nextVat =
+      vatRate !== undefined && Number.isFinite(Number(vatRate))
+        ? Math.min(50, Math.max(0, Number(vatRate)))
+        : Number(existing.vat_rate);
+    const nextBranches =
+      maxBranches !== undefined && Number.isFinite(Number(maxBranches))
+        ? Math.max(1, Math.round(Number(maxBranches)))
+        : Number(existing.max_branches);
+    const nextPros =
+      maxProfessionals !== undefined && Number.isFinite(Number(maxProfessionals))
+        ? Math.max(1, Math.round(Number(maxProfessionals)))
+        : Number(existing.max_professionals);
+    const nextQuota =
+      storageQuotaMb !== undefined && Number.isFinite(Number(storageQuotaMb))
+        ? Math.max(100, Math.round(Number(storageQuotaMb)))
+        : Number(existing.storage_quota_mb);
+
+    db.prepare(
+      `UPDATE subscription_plans SET
+        name = ?, tagline = ?, monthly_price_cents = ?, vat_rate = ?,
+        max_branches = ?, max_professionals = ?, storage_quota_mb = ?, is_active = ?
+       WHERE id = ?`
+    ).run(
+      name ? name.trim() : String(existing.name),
+      tagline !== undefined ? tagline.trim() : String(existing.tagline),
+      nextPrice,
+      nextVat,
+      nextBranches,
+      nextPros,
+      nextQuota,
+      typeof isActive === 'boolean' ? (isActive ? 1 : 0) : Number(existing.is_active),
+      req.params.id
+    );
     logAudit(req.session!.uid, 'update_plan', 'subscription_plan', req.params.id);
+    res.json({ ok: true });
+  });
+
+  router.patch('/superadmin/barbershops/:id/plan', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const shop = db.prepare('SELECT id, name, owner_user_id FROM barbershops WHERE id = ?').get(req.params.id) as
+      | { id: string; name: string; owner_user_id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+    const { planCode, subscriptionStatus } = req.body as { planCode?: string; subscriptionStatus?: string };
+    const plan = db.prepare('SELECT code, name FROM subscription_plans WHERE code = ?').get(planCode || '') as
+      | { code: string; name: string }
+      | undefined;
+    if (!plan) {
+      res.status(400).json({ error: 'Plan de suscripción no válido.' });
+      return;
+    }
+    const subStatus = ['active', 'trialing', 'past_due', 'canceled'].includes(subscriptionStatus || '')
+      ? subscriptionStatus!
+      : 'active';
+
+    db.prepare('UPDATE barbershops SET plan_code = ?, subscription_status = ? WHERE id = ?').run(plan.code, subStatus, shop.id);
+    notifyUser(
+      shop.owner_user_id,
+      'plan_updated_by_admin',
+      `Plan actualizado a ${plan.name}`,
+      `La administración de MYBARBER ha asignado el plan ${plan.name} (${subStatus}) a ${shop.name}.`
+    );
+    logAudit(req.session!.uid, 'assign_shop_plan', 'barbershop', shop.id, `${shop.name} -> ${plan.code} (${subStatus})`);
+    res.json({ ok: true });
+  });
+
+  router.post('/superadmin/bonuses', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const {
+      barbershopId,
+      bonusType,
+      title,
+      discountPercent,
+      creditCents,
+      bonusMonths,
+      targetPlanCode,
+      notes,
+      expiresAt,
+    } = req.body as {
+      barbershopId?: string;
+      bonusType?: string;
+      title?: string;
+      discountPercent?: number;
+      creditCents?: number;
+      bonusMonths?: number;
+      targetPlanCode?: string;
+      notes?: string;
+      expiresAt?: string;
+    };
+
+    if (!barbershopId || !title?.trim() || !['commission_discount', 'fee_credit', 'plan_credit'].includes(bonusType || '')) {
+      res.status(400).json({ error: 'Selecciona barbería, tipo de bonificación y título.' });
+      return;
+    }
+    const shop = db.prepare('SELECT id, name, owner_user_id FROM barbershops WHERE id = ?').get(barbershopId) as
+      | { id: string; name: string; owner_user_id: string }
+      | undefined;
+    if (!shop) {
+      res.status(404).json({ error: 'Barbería no encontrada.' });
+      return;
+    }
+
+    const cleanPct = bonusType === 'commission_discount' ? Math.min(100, Math.max(1, Number(discountPercent || 0))) : 0;
+    const cleanCredit = bonusType === 'fee_credit' ? Math.max(100, Math.round(Number(creditCents || 0))) : 0;
+    const cleanMonths = bonusType === 'plan_credit' ? Math.min(24, Math.max(1, Math.round(Number(bonusMonths || 1)))) : 0;
+    let cleanTargetPlan: string | null = null;
+    if (bonusType === 'plan_credit' && targetPlanCode) {
+      const planExists = db.prepare('SELECT code FROM subscription_plans WHERE code = ?').get(targetPlanCode) as
+        | { code: string }
+        | undefined;
+      if (planExists) cleanTargetPlan = planExists.code;
+    }
+
+    const id = `bon_${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+    const exp = expiresAt && expiresAt.trim() ? expiresAt.trim() : null;
+
+    db.prepare(
+      `INSERT INTO barbershop_bonuses (
+        id, barbershop_id, bonus_type, title, discount_percent, credit_cents, remaining_credit_cents,
+        bonus_months, target_plan_code, notes, expires_at, is_active, granted_by_user_id, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+    ).run(
+      id,
+      shop.id,
+      String(bonusType),
+      title.trim(),
+      cleanPct,
+      cleanCredit,
+      cleanCredit,
+      cleanMonths,
+      cleanTargetPlan,
+      (notes || '').trim(),
+      exp,
+      req.session!.uid,
+      now
+    );
+
+    if (bonusType === 'plan_credit' && cleanTargetPlan) {
+      db.prepare(`UPDATE barbershops SET plan_code = ?, subscription_status = 'active' WHERE id = ?`).run(cleanTargetPlan, shop.id);
+    }
+
+    notifyUser(
+      shop.owner_user_id,
+      'barbershop_bonus_granted',
+      `Nueva bonificación: ${title.trim()}`,
+      `Se ha concedido una bonificación activa a ${shop.name}. Consúltala en Suscripción y Pagos.`
+    );
+    logAudit(req.session!.uid, 'grant_barbershop_bonus', 'barbershop_bonus', id, `${shop.name}: ${title.trim()}`);
+    res.status(201).json({ id });
+  });
+
+  router.patch('/superadmin/bonuses/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const existing = db.prepare('SELECT id, is_active FROM barbershop_bonuses WHERE id = ?').get(req.params.id) as
+      | { id: string; is_active: number }
+      | undefined;
+    if (!existing) {
+      res.status(404).json({ error: 'Bonificación no encontrada.' });
+      return;
+    }
+    const { isActive } = req.body as { isActive?: boolean };
+    if (typeof isActive !== 'boolean') {
+      res.status(400).json({ error: 'Estado isActive requerido.' });
+      return;
+    }
+    db.prepare('UPDATE barbershop_bonuses SET is_active = ? WHERE id = ?').run(isActive ? 1 : 0, existing.id);
+    logAudit(req.session!.uid, isActive ? 'activate_bonus' : 'pause_bonus', 'barbershop_bonus', existing.id);
+    res.json({ ok: true });
+  });
+
+  router.delete('/superadmin/bonuses/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const info = db.prepare('DELETE FROM barbershop_bonuses WHERE id = ?').run(req.params.id);
+    if (!info.changes) {
+      res.status(404).json({ error: 'Bonificación no encontrada.' });
+      return;
+    }
+    logAudit(req.session!.uid, 'delete_bonus', 'barbershop_bonus', req.params.id);
     res.json({ ok: true });
   });
 

@@ -160,13 +160,101 @@ export interface BookingRow {
   payment_mode: string;
   payment_status: string;
   client_notes: string | null;
+  client_cut_notes?: string | null;
   has_review: number;
+}
+
+export interface CommissionRule {
+  id: string;
+  scope: 'global' | 'home_service' | 'barbershop' | 'professional' | string;
+  target_id: string | null;
+  barbershop_name?: string | null;
+  label: string;
+  new_client_percent: number;
+  recurring_client_percent: number;
+  direct_agenda_percent: number;
+  is_active: number;
+}
+
+export interface SubscriptionPlan {
+  id: string;
+  code: string;
+  name: string;
+  tagline: string;
+  monthly_price_cents: number;
+  vat_rate: number;
+  max_branches: number;
+  max_professionals: number;
+  storage_quota_mb: number;
+  features_json: string;
+  is_active: number;
+}
+
+export interface BarbershopBonus {
+  id: string;
+  barbershop_id: string;
+  barbershop_name?: string;
+  current_plan_code?: string;
+  bonus_type: 'commission_discount' | 'fee_credit' | 'plan_credit';
+  title: string;
+  discount_percent: number;
+  credit_cents: number;
+  remaining_credit_cents: number;
+  bonus_months: number;
+  target_plan_code: string | null;
+  notes: string | null;
+  expires_at: string | null;
+  is_active: number;
+  created_at: string;
+}
+
+export interface ShopBalanceRow {
+  id: string;
+  name: string;
+  plan_code: string;
+  subscription_status: string;
+  status: string;
+  booking_count: number;
+  gross_cents: number;
+  fee_cents: number;
+  net_cents: number;
+  sub_paid_cents: number;
+  active_bonuses_count: number;
+}
+
+export interface ClientWaitlistEntry {
+  id: string;
+  barbershop_id: string | null;
+  barbershop_name?: string | null;
+  professional_id: string;
+  professional_name: string;
+  professional_slug: string;
+  service_id: string;
+  service_name: string;
+  target_date: string;
+  preferred_window: string;
+  status: string;
+  created_at: string;
+}
+
+export interface ShopClientSummary {
+  client_user_id: string;
+  full_name: string;
+  phone: string | null;
+  email: string;
+  preferred_cut_notes: string | null;
+  visits_count: number;
+  completed_count: number;
+  total_spent_cents: number;
+  last_visit_at: string;
 }
 
 export interface PromotionItem {
   id: string;
   barbershop_id: string | null;
+  barbershop_name?: string | null;
   professional_id: string | null;
+  professional_name?: string | null;
   title: string;
   description: string | null;
   discount_percent: number;

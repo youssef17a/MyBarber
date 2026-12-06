@@ -1,10 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Calendar,
   Check,
+  Clock,
   Copy,
   CreditCard,
-  Download,
+  Heart,
   Image as ImageIcon,
   LogOut,
   Mail,
@@ -21,17 +22,37 @@ import {
   Terminal,
   Users,
 } from 'lucide-react';
-import { AuthUser, BookingRow, ChatLaunchTarget, PaymentRecord, PortfolioItem, PromotionItem, ServiceItem } from '../types';
-import { apiFetch, formatEur, safeImageUrl, SERVER_DOMAIN, setAuthToken } from '../lib/api';
+import {
+  AuthUser,
+  BarbershopBonus,
+  BookingRow,
+  ChatLaunchTarget,
+  CommissionRule,
+  PaymentRecord,
+  ShopBalanceRow,
+  SubscriptionPlan,
+} from '../types';
+import { apiFetch, formatEur, SERVER_DOMAIN, setAuthToken } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
 import { ChatWorkspace } from './ChatWorkspace';
 import { SecurityMfaPanel } from './SecurityMfaPanel';
+import { SuperFinanceCenter, SuperFinanceTab } from './SuperFinanceCenter';
+import {
+  ClientDashboardData,
+  ClientWorkspacePanels,
+  ProOverviewData,
+  ProWorkspacePanels,
+} from './RolePanels';
+import { AppRoute } from './Navbar';
+import { BookingTarget } from './BookingModal';
 
 interface WorkspaceDashboardProps {
   user: AuthUser;
   onUserUpdate: (u: AuthUser | null) => void;
   onExitToPublic: () => void;
+  onNavigate?: (r: AppRoute) => void;
+  onBook?: (target: BookingTarget) => void;
   requestedSection?: string | null;
   onRequestedSectionHandled?: () => void;
   chatLaunchTarget?: ChatLaunchTarget | null;
@@ -45,6 +66,8 @@ export function WorkspaceDashboard({
   user,
   onUserUpdate,
   onExitToPublic,
+  onNavigate,
+  onBook,
   requestedSection,
   onRequestedSectionHandled,
   chatLaunchTarget,
@@ -66,32 +89,9 @@ export function WorkspaceDashboard({
   const [statusMsg, setStatusMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
-  // Client state
-  const [clientData, setClientData] = useState<{
-    notifications: Array<{ id: string; title: string; body: string; is_read: number; created_at: string }>;
-    coupons: PromotionItem[];
-  } | null>(null);
-  const [cutNotes, setCutNotes] = useState(user.preferredCutNotes || '');
-  const [reviewBookingId, setReviewBookingId] = useState<string | null>(null);
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewComment, setReviewComment] = useState('');
-
-  // Pro state
-  const [proData, setProData] = useState<{
-    pro: Record<string, unknown>;
-    services: ServiceItem[];
-    portfolio: PortfolioItem[];
-    earnings: { gross_cents: number; fee_cents: number; net_cents: number; completed_count: number };
-  } | null>(null);
-  const [uploadTitle, setUploadTitle] = useState('');
-  const [uploadCat, setUploadCat] = useState('Degradados');
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
-  const [newSvcName, setNewSvcName] = useState('');
-  const [newSvcPrice, setNewSvcPrice] = useState('25');
-  const [newSvcMins, setNewSvcMins] = useState('45');
-  const [homeCity, setHomeCity] = useState('Madrid');
-  const [homeRadius, setHomeRadius] = useState(12);
-  const [homeFeeEur, setHomeFeeEur] = useState('10');
+  // Client & Pro state
+  const [clientData, setClientData] = useState<ClientDashboardData | null>(null);
+  const [proData, setProData] = useState<ProOverviewData | null>(null);
 
   // Shop Admin state
   const [shopData, setShopData] = useState<ShopOverviewData | null>(null);
@@ -106,9 +106,12 @@ export function WorkspaceDashboard({
     };
     bookingKpis: { total: number; completed: number; canceled: number; home_services: number };
     users: Array<{ id: string; email: string; full_name: string; role: string; is_active: number; mfa_enabled?: number }>;
-    barbershops: Array<{ id: string; name: string; slug: string; plan_code: string; status: string; rating_avg: number }>;
+    barbershops: Array<{ id: string; name: string; slug: string; plan_code: string; subscription_status?: string; status: string; rating_avg: number }>;
     professionals: Array<{ id: string; display_name: string; home_base_city: string; is_verified: number; completed_services_count: number }>;
-    commissions: Array<{ id: string; label: string; new_client_percent: number; recurring_client_percent: number }>;
+    plans: SubscriptionPlan[];
+    commissions: CommissionRule[];
+    bonuses: BarbershopBonus[];
+    shopBalances: ShopBalanceRow[];
     payments?: PaymentRecord[];
     reports: Array<{ id: string; target_type: string; target_id: string; reason: string; status: string; reporter_name: string }>;
     auditLogs: Array<{ id: string; actor_email: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
@@ -117,6 +120,8 @@ export function WorkspaceDashboard({
     platformSettings?: Record<string, string>;
     envStatus?: Array<{ key: string; configured: boolean; displayValue: string; scope: string }>;
   } | null>(null);
+  const [superFinanceTab, setSuperFinanceTab] = useState<SuperFinanceTab>('payments');
+  const [superFinanceKey, setSuperFinanceKey] = useState(0);
   const [cfgDomain, setCfgDomain] = useState(SERVER_DOMAIN);
   const [cfgHttpsPort, setCfgHttpsPort] = useState('5687');
   const [cfgAppUrl, setCfgAppUrl] = useState(`https://${SERVER_DOMAIN}:5687`);
@@ -151,10 +156,6 @@ export function WorkspaceDashboard({
   const [tenantFilter, setTenantFilter] = useState('');
   const [userFilter, setUserFilter] = useState('');
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
-  const [paySearch, setPaySearch] = useState('');
-  const [payStatusFilter, setPayStatusFilter] = useState('all');
-  const [payTypeFilter, setPayTypeFilter] = useState('all');
-  const [confirmRefundId, setConfirmRefundId] = useState<string | null>(null);
 
   const loadWorkspaceData = async () => {
     setErrorMsg('');
@@ -163,14 +164,11 @@ export function WorkspaceDashboard({
       setBookings(bRes.bookings);
 
       if (user.role === 'client') {
-        const cRes = await apiFetch<NonNullable<typeof clientData>>('/client/dashboard');
+        const cRes = await apiFetch<ClientDashboardData>('/client/dashboard');
         setClientData(cRes);
       } else if (user.role === 'barber' || user.role === 'independent_pro') {
-        const pRes = await apiFetch<NonNullable<typeof proData>>('/pro/overview');
+        const pRes = await apiFetch<ProOverviewData>('/pro/overview');
         setProData(pRes);
-        setHomeCity(String(pRes.pro.home_base_city || 'Madrid'));
-        setHomeRadius(Number(pRes.pro.max_radius_km || 12));
-        setHomeFeeEur(String(Number(pRes.pro.travel_fee_cents || 800) / 100));
       } else if (user.role === 'barbershop_admin') {
         const sRes = await apiFetch<NonNullable<typeof shopData>>('/shop/overview');
         setShopData(sRes);
@@ -261,105 +259,6 @@ export function WorkspaceDashboard({
     }
   };
 
-  const submitReview = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!reviewBookingId) return;
-    try {
-      await apiFetch('/reviews', {
-        method: 'POST',
-        body: JSON.stringify({
-          bookingId: reviewBookingId,
-          overallRating: reviewRating,
-          qualityRating: reviewRating,
-          punctualityRating: reviewRating,
-          valueRating: reviewRating,
-          hygieneRating: reviewRating,
-          comment: reviewComment,
-        }),
-      });
-      setReviewBookingId(null);
-      setReviewComment('');
-      notifyOk('Valoración verificada publicada.');
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const downloadGdprExport = async () => {
-    try {
-      const data = await apiFetch<unknown>('/client/gdpr-export');
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `mybarber-datos-rgpd-${user.id}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
-      notifyOk('Exportación RGPD descargada.');
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const uploadPortfolioItem = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!uploadFile || !uploadTitle.trim()) return;
-    const fd = new FormData();
-    fd.append('file', uploadFile);
-    fd.append('title', uploadTitle.trim());
-    fd.append('category', uploadCat);
-    fd.append('clientConsentConfirmed', 'true');
-    try {
-      await apiFetch('/portfolio', { method: 'POST', body: fd });
-      setUploadTitle('');
-      setUploadFile(null);
-      notifyOk('Trabajo añadido a tu portfolio personal.');
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const createProService = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/pro/services', {
-        method: 'POST',
-        body: JSON.stringify({
-          name: newSvcName,
-          category: 'Degradados',
-          durationMinutes: Number(newSvcMins),
-          priceCents: Math.round(Number(newSvcPrice) * 100),
-          modality: 'home',
-        }),
-      });
-      setNewSvcName('');
-      notifyOk('Servicio publicado.');
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const saveHomeCoverage = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/pro/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          homeServiceEnabled: true,
-          homeBaseCity: homeCity,
-          maxRadiusKm: Number(homeRadius),
-          travelFeeCents: Math.round(Number(homeFeeEur) * 100),
-        }),
-      });
-      notifyOk('Zonas y tarifa de desplazamiento actualizadas.');
-      loadWorkspaceData();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
 
   const impersonateUser = async (targetUserId: string) => {
     const reason = impersonateReason.trim() || 'Revisión técnica solicitada por titular de cuenta';
@@ -394,6 +293,7 @@ export function WorkspaceDashboard({
           { id: 'shop_team', label: t('dash.menu.shop_team'), icon: Users },
           { id: 'shop_infra', label: t('dash.menu.shop_infra'), icon: Store },
           { id: 'shop_catalog', label: t('dash.menu.shop_catalog'), icon: Scissors },
+          { id: 'shop_clients', label: t('dash.menu.shop_clients'), icon: Heart },
           { id: 'shop_billing', label: t('dash.menu.shop_billing'), icon: CreditCard },
           { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
           { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
@@ -401,15 +301,19 @@ export function WorkspaceDashboard({
       : user.role === 'barber' || user.role === 'independent_pro'
       ? [
           { id: 'pro_agenda', label: t('dash.menu.pro_agenda'), icon: Calendar },
-          { id: 'pro_portfolio', label: t('dash.menu.pro_portfolio'), icon: ImageIcon },
+          { id: 'pro_schedule', label: t('dash.menu.pro_schedule'), icon: Clock },
           { id: 'pro_services', label: t('dash.menu.pro_services'), icon: MapPin },
+          { id: 'pro_portfolio', label: t('dash.menu.pro_portfolio'), icon: ImageIcon },
+          { id: 'pro_reviews', label: t('dash.menu.pro_reviews'), icon: Star },
           { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
           { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
         ]
       : [
           { id: 'client_bookings', label: t('dash.menu.client_bookings'), icon: Calendar },
-          { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
+          { id: 'client_favorites', label: t('dash.menu.client_favorites'), icon: Heart },
+          { id: 'client_payments', label: t('dash.menu.client_payments'), icon: CreditCard },
           { id: 'client_loyalty', label: t('dash.menu.client_loyalty'), icon: Star },
+          { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
           { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
         ];
 
@@ -494,337 +398,36 @@ export function WorkspaceDashboard({
           {errorMsg && <div className="p-3 bg-red-50 border border-red-200 text-[#DC2626] text-xs font-medium rounded-lg">{errorMsg}</div>}
 
           {/* CLIENT SECTIONS */}
-          {section === 'client_bookings' && (
-            <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
-              <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
-                <h2 className="font-display font-semibold text-[#121316]">Historial y Próximas Citas</h2>
-                <span className="text-xs font-mono-num text-[#525866]">{bookings.length} reservas</span>
-              </div>
-              {bookings.length === 0 ? (
-                <div className="p-8 text-center space-y-3">
-                  <p className="text-sm text-[#525866]">Aún no tienes reservas registradas.</p>
-                  <button type="button" onClick={onExitToPublic} className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">
-                    Explorar barberías y reservar
-                  </button>
-                </div>
-              ) : (
-                <div className="divide-y divide-[#F0EFEA]">
-                  {bookings.map((b) => (
-                    <div key={b.id} className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                      <div className="space-y-1">
-                        <p className="font-medium text-sm text-[#121316]">
-                          <span className="font-mono-num text-[#9A6B2F]">{b.booking_code}</span> · {b.service_name} con {b.professional_name}
-                        </p>
-                        <p className="text-xs text-[#525866] font-mono-num">
-                          {new Date(b.starts_at).toLocaleString(intlLocale)} · {b.modality === 'home' ? `Domicilio (${b.home_address})` : `${b.barbershop_name || ''} ${b.seat_name || ''}`}
-                        </p>
-                        <p className="text-xs text-[#525866]">
-                          Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Importe: <span className="font-mono-num">{formatEur(b.total_cents)}</span>
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        {onStartChat && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onStartChat({
-                                bookingId: b.id,
-                                contextType: 'booking',
-                                contextLabel: `${b.booking_code} · ${b.professional_name}`,
-                              })
-                            }
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-lg hover:border-[#121316] cursor-pointer"
-                          >
-                            <MessageSquare className="w-3.5 h-3.5" />
-                            Mensaje
-                          </button>
-                        )}
-                        {b.status === 'confirmed' && (
-                          <button
-                            type="button"
-                            onClick={() => updateBookingStatus(b.id, 'canceled')}
-                            className="px-3 py-1.5 border border-[#DC2626] text-[#DC2626] text-xs font-medium rounded-lg hover:bg-red-50 cursor-pointer"
-                          >
-                            Cancelar
-                          </button>
-                        )}
-                        {b.status === 'completed' && !b.has_review && (
-                          <button
-                            type="button"
-                            onClick={() => setReviewBookingId(b.id)}
-                            className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
-                          >
-                            Valorar cita
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              {reviewBookingId && (
-                <form onSubmit={submitReview} className="p-5 bg-[#F8F8F7] border-t border-[#E6E5E1] space-y-3">
-                  <h3 className="font-display text-sm font-semibold text-[#121316]">Publicar valoración verificada</h3>
-                  <div className="flex items-center gap-3">
-                    <label className="text-xs text-[#525866]">Estrellas (1–5):</label>
-                    <select value={reviewRating} onChange={(e) => setReviewRating(Number(e.target.value))} className="px-2 py-1 text-xs bg-white border border-[#D8D7D2] rounded">
-                      {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} estrellas</option>)}
-                    </select>
-                  </div>
-                  <textarea
-                    required
-                    rows={2}
-                    value={reviewComment}
-                    onChange={(e) => setReviewComment(e.target.value)}
-                    placeholder="Describe puntualidad, calidad del corte e higiene..."
-                    className="w-full p-2.5 text-sm bg-white border border-[#D8D7D2] rounded-lg"
-                  />
-                  <div className="flex gap-2">
-                    <button type="submit" className="px-4 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg">Enviar valoración</button>
-                    <button type="button" onClick={() => setReviewBookingId(null)} className="px-3 py-1.5 text-xs text-[#525866]">Cancelar</button>
-                  </div>
-                </form>
-              )}
-            </div>
-          )}
-
-          {section === 'client_loyalty' && (
-            <div className="space-y-6">
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-1">
-                  <p className="text-xs text-[#525866]">Puntos de fidelidad acumulados</p>
-                  <p className="font-mono-num text-3xl font-bold text-[#121316]">{user.loyaltyPoints} pts</p>
-                </div>
-                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex items-center justify-between">
-                  <div>
-                    <p className="text-xs font-semibold text-[#121316]">Portabilidad RGPD</p>
-                    <p className="text-xs text-[#525866] mt-0.5">Descarga tu perfil y reservas en JSON.</p>
-                  </div>
-                  <button type="button" onClick={downloadGdprExport} className="inline-flex items-center gap-1.5 px-3 py-2 border border-[#121316] text-xs font-medium rounded-lg cursor-pointer">
-                    <Download className="w-3.5 h-3.5" /> Exportar
-                  </button>
-                </div>
-              </div>
-
-              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
-                <h3 className="font-display font-semibold text-[#121316]">Notas y Preferencias de Corte</h3>
-                <textarea
-                  rows={2}
-                  value={cutNotes}
-                  onChange={(e) => setCutNotes(e.target.value)}
-                  placeholder="Ej. Degradado medio a cero, textura superior con tijera..."
-                  className="w-full p-2.5 text-sm border border-[#D8D7D2] rounded-lg"
-                />
-                <button
-                  type="button"
-                  onClick={async () => {
-                    try {
-                      await apiFetch('/client/profile', { method: 'PATCH', body: JSON.stringify({ preferredCutNotes: cutNotes }) });
-                      notifyOk('Preferencias guardadas.');
-                    } catch (err) {
-                      setErrorMsg((err as Error).message);
-                    }
-                  }}
-                  className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
-                >
-                  Guardar preferencias
-                </button>
-              </div>
-
-              {clientData && (
-                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-display font-semibold text-[#121316]">Notificaciones recientes</h3>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await apiFetch('/client/notifications/read-all', { method: 'POST' });
-                          loadWorkspaceData();
-                        } catch (err) {
-                          setErrorMsg((err as Error).message);
-                        }
-                      }}
-                      className="text-xs text-[#9A6B2F] cursor-pointer"
-                    >
-                      Marcar leídas
-                    </button>
-                  </div>
-                  <div className="divide-y divide-[#F0EFEA]">
-                    {clientData.notifications.map((n) => (
-                      <div key={n.id} className="py-2.5 text-xs">
-                        <p className="font-medium text-[#121316]">{n.title}</p>
-                        <p className="text-[#525866]">{n.body}</p>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
+          {section.startsWith('client_') && (
+            <ClientWorkspacePanels
+              section={section}
+              user={user}
+              bookings={bookings}
+              clientData={clientData}
+              onUserUpdate={onUserUpdate}
+              onReload={loadWorkspaceData}
+              onExitToPublic={onExitToPublic}
+              onNavigate={onNavigate}
+              onBook={onBook}
+              onStartChat={onStartChat}
+              updateBookingStatus={updateBookingStatus}
+              notifyOk={notifyOk}
+              setErrorMsg={setErrorMsg}
+            />
           )}
 
           {/* PROFESSIONAL / BARBER SECTIONS */}
-          {section === 'pro_agenda' && (
-            <div className="space-y-6">
-              {proData && (
-                <div className="grid grid-cols-3 gap-4">
-                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                    <p className="text-xs text-[#525866]">Ingresos netos</p>
-                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(proData.earnings.net_cents)}</p>
-                  </div>
-                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                    <p className="text-xs text-[#525866]">Comisión plataforma</p>
-                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(proData.earnings.fee_cents)}</p>
-                  </div>
-                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                    <p className="text-xs text-[#525866]">Servicios completados</p>
-                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{proData.earnings.completed_count}</p>
-                  </div>
-                </div>
-              )}
-
-              <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#E6E5E1]">
-                  <h2 className="font-display font-semibold text-[#121316]">Agenda de Citas Asignadas</h2>
-                </div>
-                <div className="divide-y divide-[#F0EFEA]">
-                  {bookings.length === 0 ? (
-                    <p className="p-6 text-sm text-[#525866]">No tienes citas pendientes todavía.</p>
-                  ) : (
-                    bookings.map((b) => (
-                      <div key={b.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div className="text-xs space-y-1">
-                          <p className="font-semibold text-[#121316] text-sm">{b.client_name} · {b.service_name}</p>
-                          <p className="font-mono-num text-[#525866]">{new Date(b.starts_at).toLocaleString(intlLocale)} · {b.modality === 'home' ? b.home_address : 'En local'}</p>
-                          <p className="text-[#525866]">Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Neto: <span className="font-mono-num">{formatEur(b.seller_net_cents)}</span></p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {onStartChat && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onStartChat({
-                                  bookingId: b.id,
-                                  contextType: 'booking',
-                                  contextLabel: `${b.booking_code} · ${b.client_name}`,
-                                })
-                              }
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-lg hover:border-[#121316] cursor-pointer"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" />
-                              Mensaje
-                            </button>
-                          )}
-                          {b.status === 'confirmed' && (
-                            <button type="button" onClick={() => updateBookingStatus(b.id, 'completed')} className="px-3 py-1.5 bg-[#15803D] text-white text-xs font-medium rounded-lg cursor-pointer">
-                              Completar
-                            </button>
-                          )}
-                          {b.status === 'confirmed' && (
-                            <button type="button" onClick={() => updateBookingStatus(b.id, 'canceled')} className="px-3 py-1.5 border border-[#DC2626] text-[#DC2626] text-xs font-medium rounded-lg cursor-pointer">
-                              Cancelar
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-            </div>
-          )}
-
-          {section === 'pro_portfolio' && proData && (
-            <div className="space-y-6">
-              <form onSubmit={uploadPortfolioItem} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
-                <h2 className="font-display font-semibold text-[#121316]">Subir Fotografía o Vídeo al Portfolio Personal</h2>
-                <p className="text-xs text-[#525866]">Tu portfolio es tuyo: se conserva aunque cambies de barbería. Validación MIME real en servidor.</p>
-                <div className="grid sm:grid-cols-3 gap-3">
-                  <input type="text" required value={uploadTitle} onChange={(e) => setUploadTitle(e.target.value)} placeholder="Título del corte o técnica" className="px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                  <select value={uploadCat} onChange={(e) => setUploadCat(e.target.value)} className="px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg">
-                    <option value="Degradados">Degradados</option>
-                    <option value="Barba">Barba</option>
-                    <option value="Corte Moderno">Corte Moderno</option>
-                    <option value="Corte Clásico">Corte Clásico</option>
-                    <option value="A Domicilio">A Domicilio</option>
-                  </select>
-                  <input type="file" required accept="image/jpeg,image/png,image/webp,video/mp4,video/webm" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} className="text-xs py-1.5" />
-                </div>
-                <button type="submit" className="px-5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Publicar en Portfolio</button>
-              </form>
-
-              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {proData.portfolio.map((item) => (
-                  <div key={item.id} className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
-                    <div className="aspect-[4/3] bg-[#F3F2EF]">
-                      {item.media_type === 'video' ? (
-                        <video src={safeImageUrl(item.media_url)} controls className="w-full h-full object-cover" />
-                      ) : (
-                        <img src={safeImageUrl(item.media_url)} alt={item.title} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                      )}
-                    </div>
-                    <div className="p-3 flex items-center justify-between text-xs">
-                      <span className="font-medium text-[#121316] truncate">{item.title}</span>
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          try {
-                            await apiFetch(`/portfolio/${item.id}`, { method: 'DELETE' });
-                            notifyOk('Elemento eliminado del portfolio.');
-                            loadWorkspaceData();
-                          } catch (err) {
-                            setErrorMsg((err as Error).message);
-                          }
-                        }}
-                        className="text-[#DC2626] cursor-pointer"
-                      >
-                        Eliminar
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {section === 'pro_services' && proData && (
-            <div className="grid md:grid-cols-2 gap-6">
-              <form onSubmit={saveHomeCoverage} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
-                <h2 className="font-display font-semibold text-[#121316]">Configuración Servicio a Domicilio</h2>
-                <div className="space-y-2">
-                  <label className="block text-xs text-[#525866]">Ciudad base</label>
-                  <input type="text" value={homeCity} onChange={(e) => setHomeCity(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-[#525866]">Radio máximo (km)</label>
-                    <input type="number" min={1} max={100} value={homeRadius} onChange={(e) => setHomeRadius(Number(e.target.value))} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#525866]">Coste desplazamiento (€)</label>
-                    <input type="number" min={0} step="0.5" value={homeFeeEur} onChange={(e) => setHomeFeeEur(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                  </div>
-                </div>
-                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Guardar cobertura</button>
-              </form>
-
-              <form onSubmit={createProService} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
-                <h2 className="font-display font-semibold text-[#121316]">Publicar Nuevo Servicio</h2>
-                <input type="text" required value={newSvcName} onChange={(e) => setNewSvcName(e.target.value)} placeholder="Nombre del servicio" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-[#525866]">Precio (€)</label>
-                    <input type="number" required min={5} value={newSvcPrice} onChange={(e) => setNewSvcPrice(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-[#525866]">Duración (min)</label>
-                    <input type="number" required min={15} step={5} value={newSvcMins} onChange={(e) => setNewSvcMins(e.target.value)} className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
-                  </div>
-                </div>
-                <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">Añadir servicio</button>
-              </form>
-            </div>
+          {section.startsWith('pro_') && proData && (
+            <ProWorkspacePanels
+              section={section}
+              bookings={bookings}
+              proData={proData}
+              onReload={loadWorkspaceData}
+              onStartChat={onStartChat}
+              updateBookingStatus={updateBookingStatus}
+              notifyOk={notifyOk}
+              setErrorMsg={setErrorMsg}
+            />
           )}
 
           {/* SECURITY & MFA FOR ALL ROLES */}
@@ -880,239 +483,65 @@ export function WorkspaceDashboard({
                 </div>
                 <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
                   <p className="text-xs text-[#525866]">Reservas (Total / Dom.)</p>
-                  <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{superData.bookingKpis.total} / {superData.bookingKpis.home_services}</p>
+                  <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">
+                    {superData.bookingKpis.total} / {superData.bookingKpis.home_services}
+                  </p>
                 </div>
               </div>
-              <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl flex flex-wrap items-center justify-between gap-3">
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <p className="text-xs font-semibold text-[#121316]">Módulo administrativo de Pagos, Liquidaciones y Reembolsos</p>
-                  <p className="text-xs text-[#525866]">Consulta cada cobro, comisión de plataforma y gestiona reembolsos desde la pestaña de pagos.</p>
+                  <p className="text-sm font-display font-semibold text-[#121316]">
+                    Control Comercial: Pagos, Comisiones, Planes y Bonificaciones
+                  </p>
+                  <p className="text-xs text-[#525866] mt-0.5">
+                    {superData.plans?.length || 0} planes · {superData.commissions?.length || 0} reglas de comisión ·{' '}
+                    {(superData.bonuses || []).filter((b) => b.is_active === 1).length} bonos activos en barberías.
+                  </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setSection('super_payments')}
-                  className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
-                >
-                  Abrir Pagos y Transacciones
-                </button>
+                <div className="flex flex-wrap gap-2">
+                  {(
+                    [
+                      { tab: 'payments', label: 'Pagos y Balances' },
+                      { tab: 'commissions', label: 'Comisiones' },
+                      { tab: 'plans', label: 'Planes' },
+                      { tab: 'bonuses', label: 'Bonificaciones a Barberías' },
+                    ] as const
+                  ).map((btn) => (
+                    <button
+                      key={btn.tab}
+                      type="button"
+                      onClick={() => {
+                        setSuperFinanceTab(btn.tab);
+                        setSuperFinanceKey((k) => k + 1);
+                        setSection('super_payments');
+                      }}
+                      className="px-3.5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#2A2C32] cursor-pointer"
+                    >
+                      {btn.label}
+                    </button>
+                  ))}
+                </div>
               </div>
             </div>
           )}
 
-          {section === 'super_payments' && superData && (() => {
-            const allPayments = superData.payments || [];
-            const q = paySearch.trim().toLowerCase();
-            const filteredPayments = allPayments.filter((py) => {
-              if (payStatusFilter !== 'all' && py.status !== payStatusFilter) return false;
-              if (payTypeFilter !== 'all' && py.type !== payTypeFilter) return false;
-              if (q) {
-                const hay = `${py.booking_code || ''} ${py.barbershop_name || ''} ${py.client_name || ''} ${py.client_email || ''} ${py.provider_intent_id || ''}`.toLowerCase();
-                if (!hay.includes(q)) return false;
-              }
-              return true;
-            });
-
-            const exportPaymentsCsv = () => {
-              const header = ['Fecha', 'Código Cita', 'Tipo', 'Comercio', 'Cliente', 'Pasarela', 'Importe EUR', 'Comisión EUR', 'Neto Comercio EUR', 'Estado'];
-              const rows = filteredPayments.map((py) => [
-                new Date(py.created_at).toISOString(),
-                py.booking_code || '-',
-                py.type,
-                py.barbershop_name || 'Independiente',
-                py.client_name || py.client_email || '-',
-                py.provider,
-                (py.amount_cents / 100).toFixed(2),
-                (py.platform_fee_cents / 100).toFixed(2),
-                (py.seller_net_cents / 100).toFixed(2),
-                py.status,
-              ]);
-              const csv = [header, ...rows]
-                .map((r) => r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
-                .join('\n');
-              const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `mybarber-pagos-${new Date().toISOString().slice(0, 10)}.csv`;
-              a.click();
-              URL.revokeObjectURL(url);
-            };
-
-            const stripeConfigured = Boolean(superData.envStatus?.find((e) => e.key === 'STRIPE_SECRET_KEY')?.configured);
-
-            return (
-              <div className="space-y-6">
-                <div className="grid sm:grid-cols-4 gap-4">
-                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                    <p className="text-xs text-[#525866]">Volumen cobrado</p>
-                    <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(superData.finance.total_volume_cents)}</p>
-                  </div>
-                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                    <p className="text-xs text-[#525866]">Comisiones plataforma</p>
-                    <p className="font-mono-num text-2xl font-bold text-[#9A6B2F] mt-1">{formatEur(superData.finance.commission_revenue_cents)}</p>
-                  </div>
-                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                    <p className="text-xs text-[#525866]">Reembolsado</p>
-                    <p className="font-mono-num text-2xl font-bold text-[#DC2626] mt-1">{formatEur(superData.finance.refunded_cents)}</p>
-                  </div>
-                  <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                    <p className="text-xs text-[#525866]">Pasarela Stripe</p>
-                    <p className={`text-sm font-semibold mt-2 ${stripeConfigured ? 'text-[#15803D]' : 'text-[#9A6B2F]'}`}>
-                      {stripeConfigured ? 'Modo Live/Test activo' : 'Simulación local activa'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="bg-white border border-[#E6E5E1] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-2 flex-1">
-                    <input
-                      type="text"
-                      value={paySearch}
-                      onChange={(e) => setPaySearch(e.target.value)}
-                      placeholder="Buscar por código de cita, comercio, cliente o ID..."
-                      className="flex-1 min-w-[220px] px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
-                    />
-                    <select
-                      value={payTypeFilter}
-                      onChange={(e) => setPayTypeFilter(e.target.value)}
-                      className="px-3 py-2 text-xs bg-white border border-[#D8D7D2] rounded-lg"
-                    >
-                      <option value="all">Todos los tipos</option>
-                      <option value="booking">Reservas</option>
-                      <option value="subscription">Suscripciones</option>
-                    </select>
-                    <select
-                      value={payStatusFilter}
-                      onChange={(e) => setPayStatusFilter(e.target.value)}
-                      className="px-3 py-2 text-xs bg-white border border-[#D8D7D2] rounded-lg"
-                    >
-                      <option value="all">Todos los estados</option>
-                      <option value="succeeded">Completados</option>
-                      <option value="refunded">Reembolsados</option>
-                      <option value="pending">Pendientes</option>
-                    </select>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={exportPaymentsCsv}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white cursor-pointer"
-                  >
-                    <Download className="w-3.5 h-3.5" /> Exportar CSV ({filteredPayments.length})
-                  </button>
-                </div>
-
-                <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
-                    <h2 className="font-display font-semibold text-[#121316]">Libro Mayor de Pagos y Reembolsos</h2>
-                    <span className="text-xs font-mono-num text-[#525866]">{filteredPayments.length} operaciones</span>
-                  </div>
-                  {filteredPayments.length === 0 ? (
-                    <p className="p-6 text-xs text-[#525866] text-center">No hay movimientos de pago que coincidan con el filtro.</p>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-[#F8F8F7] border-b border-[#E6E5E1] text-[#525866]">
-                          <tr>
-                            <th className="py-2.5 px-4 font-medium">Fecha</th>
-                            <th className="py-2.5 px-4 font-medium">Concepto / Cita</th>
-                            <th className="py-2.5 px-4 font-medium">Comercio / Cliente</th>
-                            <th className="py-2.5 px-4 font-medium text-right">Importe</th>
-                            <th className="py-2.5 px-4 font-medium text-right">Comisión</th>
-                            <th className="py-2.5 px-4 font-medium text-right">Neto</th>
-                            <th className="py-2.5 px-4 font-medium">Estado</th>
-                            <th className="py-2.5 px-4 font-medium text-right">Acciones</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#F0EFEA]">
-                          {filteredPayments.map((py) => (
-                            <tr key={py.id} className="hover:bg-[#FDFCFB]">
-                              <td className="py-3 px-4 font-mono-num text-[#525866] whitespace-nowrap">
-                                {new Date(py.created_at).toLocaleString(intlLocale, { dateStyle: 'short', timeStyle: 'short' })}
-                              </td>
-                              <td className="py-3 px-4">
-                                <p className="font-semibold text-[#121316] font-mono-num">
-                                  {py.booking_code || (py.type === 'subscription' ? 'SUSCRIPCIÓN' : 'PAGO')}
-                                </p>
-                                <p className="text-[11px] text-[#525866]">{py.provider}</p>
-                              </td>
-                              <td className="py-3 px-4">
-                                <p className="font-medium text-[#121316]">{py.barbershop_name || 'Profesional independiente'}</p>
-                                <p className="text-[11px] text-[#525866]">{py.client_name || py.client_email || '-'}</p>
-                              </td>
-                              <td className="py-3 px-4 text-right font-mono-num font-semibold text-[#121316] whitespace-nowrap">
-                                {formatEur(py.amount_cents)}
-                              </td>
-                              <td className="py-3 px-4 text-right font-mono-num text-[#9A6B2F] whitespace-nowrap">
-                                {formatEur(py.platform_fee_cents)}
-                              </td>
-                              <td className="py-3 px-4 text-right font-mono-num text-[#15803D] whitespace-nowrap">
-                                {formatEur(py.seller_net_cents)}
-                              </td>
-                              <td className="py-3 px-4 whitespace-nowrap">
-                                <span
-                                  className={`px-2 py-0.5 rounded text-[11px] font-medium ${
-                                    py.status === 'succeeded'
-                                      ? 'bg-emerald-50 text-[#15803D]'
-                                      : py.status === 'refunded'
-                                      ? 'bg-red-50 text-[#DC2626]'
-                                      : 'bg-[#F3F2EF] text-[#525866]'
-                                  }`}
-                                >
-                                  {py.status === 'succeeded' ? 'Cobrado' : py.status === 'refunded' ? 'Reembolsado' : py.status}
-                                </span>
-                              </td>
-                              <td className="py-3 px-4 text-right whitespace-nowrap">
-                                {py.status === 'succeeded' && (
-                                  confirmRefundId === py.id ? (
-                                    <div className="inline-flex items-center gap-1.5">
-                                      <button
-                                        type="button"
-                                        onClick={async () => {
-                                          try {
-                                            await apiFetch(`/superadmin/payments/${py.id}/refund`, {
-                                              method: 'POST',
-                                              body: JSON.stringify({ reason: 'Reembolso desde panel de administración' }),
-                                            });
-                                            setConfirmRefundId(null);
-                                            notifyOk(`Pago ${py.booking_code || py.id} reembolsado correctamente.`);
-                                            loadWorkspaceData();
-                                          } catch (err) {
-                                            setErrorMsg((err as Error).message);
-                                          }
-                                        }}
-                                        className="px-2.5 py-1 bg-[#DC2626] text-white rounded text-[11px] font-medium cursor-pointer"
-                                      >
-                                        Confirmar
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={() => setConfirmRefundId(null)}
-                                        className="px-2 py-1 border border-[#D8D7D2] rounded text-[11px] cursor-pointer"
-                                      >
-                                        No
-                                      </button>
-                                    </div>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmRefundId(py.id)}
-                                      className="px-2.5 py-1 border border-red-200 text-[#DC2626] rounded hover:bg-red-50 text-[11px] font-medium cursor-pointer"
-                                    >
-                                      Reembolsar
-                                    </button>
-                                  )
-                                )}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
+          {section === 'super_payments' && superData && (
+            <SuperFinanceCenter
+              key={`${superFinanceTab}-${superFinanceKey}`}
+              initialTab={superFinanceTab}
+              finance={superData.finance}
+              payments={superData.payments || []}
+              commissions={superData.commissions || []}
+              plans={superData.plans || []}
+              bonuses={superData.bonuses || []}
+              shopBalances={superData.shopBalances || []}
+              barbershops={superData.barbershops}
+              stripeConfigured={Boolean(superData.envStatus?.find((e) => e.key === 'STRIPE_SECRET_KEY')?.configured)}
+              onReload={loadWorkspaceData}
+              notifyOk={notifyOk}
+              setErrorMsg={setErrorMsg}
+            />
+          )}
 
           {section === 'super_tenants' && superData && (
             <div className="space-y-6">
@@ -1289,16 +718,24 @@ export function WorkspaceDashboard({
 
           {section === 'super_moderation' && superData && (
             <div className="space-y-6">
-              <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">
-                <h2 className="font-display font-semibold text-[#121316]">Reglas de Comisiones Marketplace</h2>
-                {superData.commissions.map((c) => (
-                  <div key={c.id} className="flex flex-wrap items-center justify-between gap-4 py-2 border-b border-[#F0EFEA] text-xs">
-                    <span className="font-medium text-[#121316]">{c.label}</span>
-                    <span className="font-mono-num text-[#525866]">
-                      Cliente nuevo: {c.new_client_percent}% · Recurrente: {c.recurring_client_percent}% · Agenda directa: 0%
-                    </span>
-                  </div>
-                ))}
+              <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display font-semibold text-[#121316]">Reglas de Comisiones, Planes y Bonos</h2>
+                  <p className="text-xs text-[#525866]">
+                    Edita los porcentajes globales, reglas personalizadas por barbería o bonificaciones desde el módulo comercial.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSuperFinanceTab('commissions');
+                    setSuperFinanceKey((k) => k + 1);
+                    setSection('super_payments');
+                  }}
+                  className="px-3.5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                >
+                  Gestionar Comisiones ({superData.commissions.length})
+                </button>
               </div>
 
               <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">

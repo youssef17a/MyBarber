@@ -1,4 +1,5 @@
 import { Check } from 'lucide-react';
+import { useI18n } from '../lib/i18n';
 
 interface PlansViewProps {
   onOpenAuth: () => void;
@@ -40,14 +41,15 @@ const PLANS = [
 ];
 
 export function PlansView({ onOpenAuth }: PlansViewProps) {
+  const { t } = useI18n();
   return (
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-12 space-y-12 pb-20">
       <div className="max-w-2xl space-y-3">
         <h1 className="font-display text-3xl sm:text-4xl font-bold text-[#121316]">
-          Planes comerciales transparentes para barberías y profesionales
+          {t('plans.title')}
         </h1>
         <p className="text-base text-[#525866]">
-          Los clientes nunca pagan suscripción. Los profesionales independientes pueden comenzar gratis con comisión por reserva (12% cliente nuevo, 5% recurrente) y 0% en reservas directas de agenda propia.
+          {t('plans.subtitle')}
         </p>
       </div>
 
@@ -79,7 +81,7 @@ export function PlansView({ onOpenAuth }: PlansViewProps) {
               onClick={onOpenAuth}
               className="w-full py-2.5 px-4 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
             >
-              Comenzar con {plan.code}
+              {t('plans.startWith', { code: plan.code })}
             </button>
           </div>
         ))}
@@ -87,9 +89,9 @@ export function PlansView({ onOpenAuth }: PlansViewProps) {
 
       <div className="bg-white border border-[#E6E5E1] rounded-xl p-6 sm:p-8 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
         <div className="space-y-1.5">
-          <h2 className="font-display text-xl font-bold text-[#121316]">Gestiona tu agenda sin complicaciones</h2>
+          <h2 className="font-display text-xl font-bold text-[#121316]">{t('plans.ctaTitle')}</h2>
           <p className="text-sm text-[#525866]">
-            Registra tu barbería o perfil profesional en minutos y empieza a recibir reservas verificadas en salón o a domicilio.
+            {t('plans.ctaDesc')}
           </p>
         </div>
         <button
@@ -97,7 +99,7 @@ export function PlansView({ onOpenAuth }: PlansViewProps) {
           onClick={onOpenAuth}
           className="px-5 py-2.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] transition-colors whitespace-nowrap cursor-pointer"
         >
-          Crear cuenta profesional
+          {t('plans.ctaBtn')}
         </button>
       </div>
     </div>

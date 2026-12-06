@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { X, CheckCircle2, MapPin, Clock, AlertCircle } from 'lucide-react';
 import { AuthUser, ServiceItem } from '../types';
 import { apiFetch, formatEur, toLocalDateStr } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 export interface BookingTarget {
   barbershopId: string | null;
@@ -34,6 +35,7 @@ interface SlotOption {
 }
 
 export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }: BookingModalProps) {
+  const { t } = useI18n();
   const [modality, setModality] = useState<'shop' | 'home'>('shop');
   const [serviceId, setServiceId] = useState('');
   const [dateStr, setDateStr] = useState(() => toLocalDateStr());
@@ -210,12 +212,12 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
       <div className="bg-white border border-[#E6E5E1] rounded-xl w-full max-w-2xl shadow-xl my-8 overflow-hidden">
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E6E5E1]">
           <div>
-            <h2 className="font-display text-lg font-semibold text-[#121316]">Reservar cita con {target.professionalName}</h2>
+            <h2 className="font-display text-lg font-semibold text-[#121316]">{t('book.title', { name: target.professionalName })}</h2>
             <p className="text-xs text-[#525866]">
-              {target.barbershopName ? `${target.barbershopName}${target.branchName ? ` · ${target.branchName}` : ''}` : 'Profesional independiente'}
+              {target.barbershopName ? `${target.barbershopName}${target.branchName ? ` · ${target.branchName}` : ''}` : t('book.independent')}
             </p>
           </div>
-          <button type="button" onClick={onClose} className="p-1.5 text-[#525866] hover:text-[#121316] rounded-lg" aria-label="Cerrar">
+          <button type="button" onClick={onClose} className="p-1.5 text-[#525866] hover:text-[#121316] rounded-lg" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -223,17 +225,17 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
         {confirmedCode ? (
           <div className="p-8 text-center space-y-4">
             <CheckCircle2 className="w-12 h-12 text-[#15803D] mx-auto" />
-            <h3 className="font-display text-2xl font-bold text-[#121316]">Reserva confirmada</h3>
+            <h3 className="font-display text-2xl font-bold text-[#121316]">{t('book.confirmedTitle')}</h3>
             <p className="text-sm text-[#525866]">
-              Tu código de cita es <span className="font-mono-num font-semibold text-[#121316]">{confirmedCode}</span>.
-              {selectedSlot?.seatName ? ` Puesto asignado: ${selectedSlot.seatName}.` : ''}
+              {t('book.confirmedCode', { code: confirmedCode })}
+              {selectedSlot?.seatName ? ` ${t('book.assignedSeat', { seat: selectedSlot.seatName })}` : ''}
             </p>
             <button
               type="button"
               onClick={onClose}
               className="px-6 py-2.5 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
             >
-              Volver a MYBARBER
+              {t('book.backApp')}
             </button>
           </div>
         ) : (
@@ -241,7 +243,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             {/* Modality */}
             {target.supportsShop && target.supportsHome && (
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1.5">Modalidad</label>
+                <label className="block text-xs font-medium text-[#525866] mb-1.5">{t('book.modality')}</label>
                 <div className="grid grid-cols-2 gap-2 p-1 bg-[#F3F2EF] rounded-lg">
                   <button
                     type="button"
@@ -250,7 +252,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                       modality === 'shop' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
                     }`}
                   >
-                    En establecimiento
+                    {t('book.inShop')}
                   </button>
                   <button
                     type="button"
@@ -259,7 +261,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                       modality === 'home' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
                     }`}
                   >
-                    Servicio a domicilio
+                    {t('book.atHome')}
                   </button>
                 </div>
               </div>
@@ -268,13 +270,13 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             {/* Home address coverage checker */}
             {modality === 'home' && (
               <div className="p-4 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg space-y-2.5">
-                <label className="block text-xs font-medium text-[#121316]">Dirección del domicilio (Madrid / Valencia / Barcelona)</label>
+                <label className="block text-xs font-medium text-[#121316]">{t('book.homeAddrLabel')}</label>
                 <div className="flex gap-2">
                   <input
                     type="text"
                     value={homeAddress}
                     onChange={(e) => setHomeAddress(e.target.value)}
-                    placeholder="Ej. Calle de Alcalá 120, Madrid"
+                    placeholder="Calle de Alcalá 120, Madrid"
                     className="flex-1 px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                   />
                   <button
@@ -282,13 +284,13 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                     onClick={checkCoverage}
                     className="px-4 py-2 text-xs font-medium bg-[#121316] text-white rounded-lg hover:bg-[#272A30] whitespace-nowrap cursor-pointer"
                   >
-                    Verificar zona
+                    {t('book.verifyZone')}
                   </button>
                 </div>
                 {homeQuote?.covered && (
                   <div className="flex items-center gap-4 text-xs text-[#15803D] font-medium">
-                    <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {homeQuote.distanceKm} km (máx. {homeQuote.maxRadiusKm} km)</span>
-                    <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> Desplazamiento ~{homeQuote.estimatedTravelMinutes} min</span>
+                    <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {homeQuote.distanceKm} km / {homeQuote.maxRadiusKm} km</span>
+                    <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> ~{homeQuote.estimatedTravelMinutes} min</span>
                     <span className="font-mono-num">+{formatEur(homeQuote.travelFeeCents)}</span>
                   </div>
                 )}
@@ -298,7 +300,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             {/* Service & Date */}
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1">Servicio</label>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('book.service')}</label>
                 <select
                   value={serviceId}
                   onChange={(e) => setServiceId(e.target.value)}
@@ -312,7 +314,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1">Fecha</label>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('book.date')}</label>
                 <input
                   type="date"
                   min={toLocalDateStr()}
@@ -326,15 +328,15 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             {/* Real-time Slots */}
             <div>
               <div className="flex items-center justify-between mb-2">
-                <label className="text-xs font-medium text-[#525866]">Horas disponibles calculadas en servidor</label>
+                <label className="text-xs font-medium text-[#525866]">{t('book.slotsLabel')}</label>
                 {selectedSlot?.seatName && (
-                  <span className="text-xs text-[#525866] font-mono-num">Puesto: {selectedSlot.seatName}</span>
+                  <span className="text-xs text-[#525866] font-mono-num">{t('book.seat')} {selectedSlot.seatName}</span>
                 )}
               </div>
 
               {modality === 'home' && !homeQuote?.covered ? (
                 <p className="text-xs text-[#525866] py-3 border border-dashed border-[#D8D7D2] rounded-lg text-center">
-                  Verifica primero tu dirección para calcular distancia, tiempo de viaje y tramos disponibles.
+                  {t('book.verifyFirst')}
                 </p>
               ) : loadingSlots ? (
                 <div className="grid grid-cols-4 gap-2">
@@ -344,13 +346,13 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                 </div>
               ) : slots.length === 0 ? (
                 <div className="p-4 border border-[#E6E5E1] rounded-lg text-center space-y-2">
-                  <p className="text-xs text-[#525866]">No quedan huecos disponibles para esta fecha.</p>
+                  <p className="text-xs text-[#525866]">{t('book.noSlots')}</p>
                   <button
                     type="button"
                     onClick={handleWaitlist}
                     className="px-4 py-1.5 text-xs font-medium border border-[#121316] text-[#121316] rounded-lg hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
                   >
-                    Apuntarme a lista de espera inteligente
+                    {t('book.waitlistBtn')}
                   </button>
                   {waitlistMsg && <p className="text-xs text-[#15803D]">{waitlistMsg}</p>}
                 </div>
@@ -380,7 +382,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             {/* Payment & Coupon */}
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1">Modalidad de pago</label>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('book.paymentMode')}</label>
                 <select
                   value={paymentMode}
                   onChange={(e) => setPaymentMode(e.target.value)}
@@ -388,20 +390,20 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                 >
                   {modality === 'home' ? (
                     <>
-                      <option value="home_prepaid">Prepago online Stripe (Domicilio)</option>
-                      <option value="deposit">Señal anticipada 25%</option>
+                      <option value="home_prepaid">{t('book.payHomePrepaid')}</option>
+                      <option value="deposit">{t('book.payDeposit')}</option>
                     </>
                   ) : (
                     <>
-                      <option value="online_full">Pago completo online</option>
-                      <option value="deposit">Reserva con señal 25%</option>
-                      <option value="in_shop">Pago en el establecimiento</option>
+                      <option value="online_full">{t('book.payOnlineFull')}</option>
+                      <option value="deposit">{t('book.payDeposit')}</option>
+                      <option value="in_shop">{t('book.payInShop')}</option>
                     </>
                   )}
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1">Código promocional (opcional)</label>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('book.promoLabel')}</label>
                 <div className="flex gap-2">
                   <input
                     type="text"
@@ -411,7 +413,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                       if (appliedPromo) setAppliedPromo(null);
                       if (promoMsg) setPromoMsg(null);
                     }}
-                    placeholder="Ej. CHAMBERI15 o DOMICILIO10"
+                    placeholder="CHAMBERI15"
                     className="flex-1 px-3 py-2 text-sm font-mono-num bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                   />
                   <button
@@ -420,7 +422,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                     onClick={validatePromo}
                     className="px-3 py-2 text-xs font-medium border border-[#121316] text-[#121316] rounded-lg hover:bg-[#121316] hover:text-white disabled:opacity-40 cursor-pointer"
                   >
-                    {validatingPromo ? '...' : 'Aplicar'}
+                    {validatingPromo ? '...' : t('book.apply')}
                   </button>
                 </div>
                 {promoMsg && (
@@ -432,12 +434,12 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#525866] mb-1">Preferencias de corte o indicaciones</label>
+              <label className="block text-xs font-medium text-[#525866] mb-1">{t('book.notesLabel')}</label>
               <input
                 type="text"
                 value={clientNotes}
                 onChange={(e) => setClientNotes(e.target.value)}
-                placeholder="Ej. Degradado medio, respetar largo superior"
+                placeholder="..."
                 className="w-full px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
               />
             </div>
@@ -452,7 +454,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             <div className="pt-3 border-t border-[#E6E5E1] flex items-center justify-between gap-4">
               <div>
                 <span className="text-xs text-[#525866] block">
-                  {appliedPromo ? `Total con descuento (-${appliedPromo.discountPercent}%)` : 'Total estimado'}
+                  {appliedPromo ? t('book.totalDiscounted', { pct: appliedPromo.discountPercent }) : t('book.totalEstimated')}
                 </span>
                 <div className="flex items-baseline gap-2">
                   <span className="font-mono-num text-xl font-bold text-[#121316]">{formatEur(totalCents)}</span>
@@ -467,7 +469,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                 onClick={handleConfirm}
                 className="px-6 py-2.5 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] disabled:opacity-50 transition-colors cursor-pointer"
               >
-                {submitting ? 'Confirmando...' : user ? 'Confirmar reserva' : 'Acceder para confirmar'}
+                {submitting ? t('book.confirming') : user ? t('book.confirmBtn') : t('book.loginToConfirm')}
               </button>
             </div>
           </div>

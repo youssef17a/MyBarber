@@ -11,8 +11,10 @@ import { PlansView } from './components/PlansView';
 import { ApiDocsView } from './components/ApiDocsView';
 import { WorkspaceDashboard } from './components/WorkspaceDashboard';
 import { apiFetch } from './lib/api';
+import { useI18n } from './lib/i18n';
 
 export default function App() {
+  const { t, isRtl } = useI18n();
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
@@ -42,8 +44,15 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openSuperadminServerCenter = () => {
+    if (user?.role !== 'superadmin') return;
+    setRequestedSection('super_smtp');
+    setRoute({ view: 'dashboard' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   return (
-    <div className="min-h-screen flex flex-col bg-[#F8F8F7] text-[#121316]">
+    <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen flex flex-col bg-[#F8F8F7] text-[#121316]">
       <Navbar
         route={route}
         onNavigate={(r) => {
@@ -58,6 +67,7 @@ export default function App() {
           setRoute({ view: 'dashboard' });
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
+        onOpenServerCenter={openSuperadminServerCenter}
       />
 
       <main className="flex-1">
@@ -97,11 +107,7 @@ export default function App() {
           />
         )}
 
-        {route.view === 'plans' && (
-          <PlansView
-            onOpenAuth={() => setAuthOpen(true)}
-          />
-        )}
+        {route.view === 'plans' && <PlansView onOpenAuth={() => setAuthOpen(true)} />}
 
         {route.view === 'api-docs' && user?.role === 'superadmin' && <ApiDocsView />}
 
@@ -123,13 +129,21 @@ export default function App() {
 
       <footer className="bg-white border-t border-[#E6E5E1] py-8">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#525866]">
-          <p className="font-display font-semibold text-[#121316]">MYBARBER · Reservas y Barbería</p>
+          <p className="font-display font-semibold text-[#121316]">{t('footer.tagline')}</p>
           <div className="flex items-center gap-6">
-            <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'all' })} className="hover:text-[#121316] cursor-pointer">Barberías</button>
-            <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'home' })} className="hover:text-[#121316] cursor-pointer">A domicilio</button>
-            <button type="button" onClick={() => setRoute({ view: 'plans' })} className="hover:text-[#121316] cursor-pointer">Para negocios</button>
+            <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'all' })} className="hover:text-[#121316] cursor-pointer">
+              {t('footer.shops')}
+            </button>
+            <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'home' })} className="hover:text-[#121316] cursor-pointer">
+              {t('footer.home')}
+            </button>
+            <button type="button" onClick={() => setRoute({ view: 'plans' })} className="hover:text-[#121316] cursor-pointer">
+              {t('footer.business')}
+            </button>
             {user?.role === 'superadmin' && (
-              <button type="button" onClick={() => setRoute({ view: 'api-docs' })} className="hover:text-[#121316] cursor-pointer">API OpenAPI</button>
+              <button type="button" onClick={openSuperadminServerCenter} className="hover:text-[#121316] cursor-pointer">
+                {t('footer.serverApi')}
+              </button>
             )}
           </div>
           <p>© {new Date().getFullYear()} MYBARBER</p>

@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Check, Copy, Download, KeyRound, Lock, RefreshCw, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { AuthUser } from '../types';
 import { apiFetch } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 interface SecurityMfaPanelProps {
   user: AuthUser;
@@ -11,6 +12,7 @@ interface SecurityMfaPanelProps {
 }
 
 export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: SecurityMfaPanelProps) {
+  const { t, intlLocale } = useI18n();
   const [mfaEnabled, setMfaEnabled] = useState<boolean>(Boolean(user.mfaEnabled));
   const [verifiedAt, setVerifiedAt] = useState<string | null>(null);
   const [remainingCodes, setRemainingCodes] = useState<number>(0);
@@ -172,7 +174,7 @@ export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: 
     const text = [
       `MYBARBER - Códigos de recuperación MFA`,
       `Cuenta: ${user.email}`,
-      `Generado: ${new Date().toLocaleString('es-ES')}`,
+      `Generado: ${new Date().toLocaleString(intlLocale)}`,
       ``,
       `Guarda estos códigos en un lugar seguro. Cada código solo puede usarse una vez:`,
       ...codes.map((c, idx) => `${idx + 1}. ${c}`),
@@ -206,10 +208,10 @@ export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: 
               ) : (
                 <ShieldAlert className="w-5 h-5 text-[#9A6B2F]" />
               )}
-              Autenticación en Dos Pasos (MFA / TOTP)
+              {t('mfa.title')}
             </h2>
             <p className="text-xs text-[#525866]">
-              Protege tu cuenta con códigos temporales de 6 dígitos compatibles con Google Authenticator, Authy o 1Password.
+              {t('mfa.desc')}
             </p>
           </div>
           <span
@@ -217,7 +219,7 @@ export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: 
               mfaEnabled ? 'bg-emerald-50 text-[#15803D] border border-emerald-200' : 'bg-[#FAF7F2] text-[#9A6B2F] border border-[#E8DFD1]'
             }`}
           >
-            {loadingStatus ? 'Comprobando...' : mfaEnabled ? 'MFA Activo' : 'MFA Desactivado'}
+            {loadingStatus ? '...' : mfaEnabled ? t('mfa.active') : t('mfa.inactive')}
           </span>
         </div>
 
@@ -236,7 +238,7 @@ export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: 
               className="inline-flex items-center gap-2 px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] disabled:opacity-60 cursor-pointer"
             >
               <KeyRound className="w-3.5 h-3.5" />
-              {busy ? 'Generando clave...' : 'Configurar MFA ahora'}
+              {busy ? '...' : t('mfa.setupBtn')}
             </button>
           </div>
         )}
@@ -334,7 +336,7 @@ export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: 
               <div>
                 <p className="text-xs font-semibold text-[#121316]">Códigos de recuperación restantes: {remainingCodes}</p>
                 <p className="text-[11px] text-[#525866]">
-                  {verifiedAt ? `Activo desde ${new Date(verifiedAt).toLocaleDateString('es-ES')}. ` : ''}
+                  {verifiedAt ? `${new Date(verifiedAt).toLocaleDateString(intlLocale)} · ` : ''}
                   Genera 8 códigos nuevos si perdiste los anteriores.
                 </p>
               </div>
@@ -394,7 +396,7 @@ export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: 
       <form onSubmit={handleChangePassword} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
         <div className="space-y-1">
           <h3 className="font-display font-semibold text-[#121316] flex items-center gap-2">
-            <Lock className="w-4 h-4 text-[#9A6B2F]" /> Cambiar Contraseña de Acceso
+            <Lock className="w-4 h-4 text-[#9A6B2F]" /> {t('mfa.passwordTitle')}
           </h3>
           <p className="text-xs text-[#525866]">Actualiza tu contraseña periódicamente para mantener segura tu sesión.</p>
         </div>
@@ -437,7 +439,7 @@ export function SecurityMfaPanel({ user, onUserUpdate, notifyOk, setErrorMsg }: 
           disabled={changingPass}
           className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] disabled:opacity-60 cursor-pointer"
         >
-          {changingPass ? 'Actualizando...' : 'Actualizar contraseña'}
+          {changingPass ? '...' : t('mfa.updatePassBtn')}
         </button>
       </form>
     </div>

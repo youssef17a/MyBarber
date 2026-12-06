@@ -2,6 +2,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 're
 import { MessageSquare, Plus, Search, Send, Check, CheckCheck, X } from 'lucide-react';
 import { AuthUser, ChatContact, ChatLaunchTarget, ChatMessage, ChatThread } from '../types';
 import { apiFetch, getAuthToken, safeImageUrl } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 interface ChatWorkspaceProps {
   user: AuthUser;
@@ -28,6 +29,7 @@ function initialsOf(name: string): string {
 }
 
 export function ChatWorkspace({ user, launchTarget, onLaunchHandled, onUnreadChange }: ChatWorkspaceProps) {
+  const { t, intlLocale } = useI18n();
   const [threads, setThreads] = useState<ChatThread[]>([]);
   const [contacts, setContacts] = useState<ChatContact[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -384,10 +386,10 @@ export function ChatWorkspace({ user, launchTarget, onLaunchHandled, onUnreadCha
             <div>
               <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">
                 <MessageSquare className="w-4 h-4 text-[#9A6B2F]" />
-                Mensajes
+                {t('chat.title')}
               </h2>
               <p className="text-[11px] text-[#525866]">
-                {wsConnected ? 'Chat en tiempo real activo' : 'Conectando chat...'}
+                {wsConnected ? t('chat.online') : t('chat.connecting')}
               </p>
             </div>
             <button
@@ -396,7 +398,7 @@ export function ChatWorkspace({ user, launchTarget, onLaunchHandled, onUnreadCha
               className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
             >
               {showNewChat ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
-              {showNewChat ? 'Volver' : 'Nuevo'}
+              {showNewChat ? t('chat.back') : t('chat.new')}
             </button>
           </div>
 
@@ -518,9 +520,9 @@ export function ChatWorkspace({ user, launchTarget, onLaunchHandled, onUnreadCha
           {!activeThread ? (
             <div className="flex-1 flex flex-col items-center justify-center p-8 text-center space-y-3">
               <MessageSquare className="w-8 h-8 text-[#9A6B2F]" />
-              <p className="font-display font-semibold text-[#121316]">Chat directo MYBARBER</p>
+              <p className="font-display font-semibold text-[#121316]">{t('chat.emptyTitle')}</p>
               <p className="text-xs text-[#525866] max-w-sm">
-                Conversa en tiempo real entre clientes, jefes de barbería y peluqueros sobre citas, horarios o servicios.
+                {t('chat.emptyDesc')}
               </p>
             </div>
           ) : (
@@ -565,7 +567,7 @@ export function ChatWorkspace({ user, launchTarget, onLaunchHandled, onUnreadCha
                             }`}
                           >
                             <span>
-                              {new Date(m.created_at).toLocaleTimeString('es-ES', {
+                              {new Date(m.created_at).toLocaleTimeString(intlLocale, {
                                 hour: '2-digit',
                                 minute: '2-digit',
                               })}
@@ -599,7 +601,7 @@ export function ChatWorkspace({ user, launchTarget, onLaunchHandled, onUnreadCha
                   className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer disabled:opacity-40"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  Enviar
+                  {t('chat.send')}
                 </button>
               </form>
             </>

@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import { BookingRow, ChatLaunchTarget, PaymentRecord, PromotionItem, ServiceItem } from '../types';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 export interface ShopEmployeeRow {
   id: string;
@@ -171,6 +172,7 @@ export function ShopBossWorkspace({
   onNavigateSection,
   onStartChat,
 }: ShopBossWorkspaceProps) {
+  const { intlLocale } = useI18n();
   const todayYmd = toLocalYmd(new Date());
 
   // ---------------- AGENDA & CALENDAR STATE ----------------
@@ -855,8 +857,8 @@ export function ShopBossWorkspace({
   // =====================================================================
   if (section === 'shop_overview') {
     const selectedDateObj = parseYmdLocal(selectedDate);
-    const monthTitle = selectedDateObj.toLocaleDateString('es-ES', { month: 'long', year: 'numeric' });
-    const dayTitle = selectedDateObj.toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', month: 'long' });
+    const monthTitle = selectedDateObj.toLocaleDateString(intlLocale, { month: 'long', year: 'numeric' });
+    const dayTitle = selectedDateObj.toLocaleDateString(intlLocale, { weekday: 'long', day: 'numeric', month: 'long' });
 
     return (
       <div className="space-y-6">
@@ -1221,10 +1223,10 @@ export function ShopBossWorkspace({
                         className="w-full text-left pb-2 mb-2 border-b border-[#F0EFEA] cursor-pointer"
                       >
                         <p className="text-[11px] uppercase tracking-wider text-[#525866]">
-                          {dObj.toLocaleDateString('es-ES', { weekday: 'short' })}
+                          {dObj.toLocaleDateString(intlLocale, { weekday: 'short' })}
                         </p>
                         <p className={`font-mono-num text-sm font-bold ${isToday ? 'text-[#9A6B2F]' : 'text-[#121316]'}`}>
-                          {dObj.getDate()} {dObj.toLocaleDateString('es-ES', { month: 'short' })}
+                          {dObj.getDate()} {dObj.toLocaleDateString(intlLocale, { month: 'short' })}
                         </p>
                       </button>
                       <div className="space-y-1.5">
@@ -1342,7 +1344,7 @@ export function ShopBossWorkspace({
                           <span className={st.color}>{st.label}</span>
                         </p>
                         <p className="text-[#525866]">
-                          <span className="font-mono-num">{new Date(b.starts_at).toLocaleString('es-ES')}</span> ·{' '}
+                          <span className="font-mono-num">{new Date(b.starts_at).toLocaleString(intlLocale)}</span> ·{' '}
                           {b.service_name} · Peluquero: <strong>{b.professional_name}</strong> ·{' '}
                           {b.seat_name || 'Sin sillón'}
                         </p>
@@ -2542,7 +2544,7 @@ export function ShopBossWorkspace({
                 {(shopData.payments || []).map((py) => (
                   <tr key={py.id}>
                     <td className="py-2.5 px-4 font-mono-num text-[#525866] whitespace-nowrap">
-                      {new Date(py.created_at).toLocaleDateString('es-ES')}
+                      {new Date(py.created_at).toLocaleDateString(intlLocale)}
                     </td>
                     <td className="py-2.5 px-4 font-mono-num font-semibold text-[#121316]">
                       {py.booking_code || (py.type === 'subscription' ? 'Suscripción' : 'Reserva')}

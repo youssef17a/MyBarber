@@ -83,6 +83,7 @@ function getPlatformConfig(): Record<string, string> {
     PUBLIC_HTTPS_PORT !== 443 ? `https://${SERVER_DOMAIN}:${PUBLIC_HTTPS_PORT}` : `https://${SERVER_DOMAIN}`;
   const map: Record<string, string> = {
     server_domain: SERVER_DOMAIN,
+    public_https_port: String(PUBLIC_HTTPS_PORT),
     app_url: defaultAppUrl,
     admin_domain: `admin.${SERVER_DOMAIN}`,
     admin_email: '',
@@ -3208,7 +3209,8 @@ export function createApiRouter() {
     const platformSettings = getPlatformConfig();
     const envStatus = [
       { key: 'NODE_ENV', configured: true, displayValue: process.env.NODE_ENV || 'development', scope: 'Servidor Ubuntu' },
-      { key: 'PORT', configured: true, displayValue: String(process.env.PORT || '3000'), scope: 'Servidor Ubuntu' },
+      { key: 'PORT', configured: true, displayValue: String(process.env.PORT || '3000'), scope: 'Backend interno' },
+      { key: 'PUBLIC_HTTPS_PORT', configured: true, displayValue: String(platformSettings.public_https_port || PUBLIC_HTTPS_PORT), scope: 'Nginx HTTPS LAN' },
       { key: 'SESSION_SECRET', configured: Boolean(process.env.SESSION_SECRET), displayValue: process.env.SESSION_SECRET ? 'Configurado' : 'Temporal (definir en Secrets/.env)', scope: 'Secrets / .env' },
       { key: 'SUPERADMIN_PASSCODE', configured: Boolean(process.env.SUPERADMIN_PASSCODE), displayValue: process.env.SUPERADMIN_PASSCODE ? 'Activo' : 'No definido (usando clave en BD)', scope: 'Secrets / .env' },
       { key: 'STRIPE_SECRET_KEY', configured: Boolean(process.env.STRIPE_SECRET_KEY), displayValue: process.env.STRIPE_SECRET_KEY ? 'Conectado' : 'Sin configurar (opcional)', scope: 'Secrets / .env' },
@@ -3494,6 +3496,7 @@ export function createApiRouter() {
   router.put('/superadmin/platform-settings', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
     const {
       serverDomain,
+      publicHttpsPort,
       appUrl,
       adminDomain,
       adminEmail,
@@ -3503,6 +3506,7 @@ export function createApiRouter() {
       reservationHoldMinutes,
     } = req.body as {
       serverDomain?: string;
+      publicHttpsPort?: number | string;
       appUrl?: string;
       adminDomain?: string;
       adminEmail?: string;
@@ -3513,7 +3517,10 @@ export function createApiRouter() {
     };
 
     const cleanDomain = (serverDomain || SERVER_DOMAIN).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
-    const cleanUrl = (appUrl || `https://${cleanDomain}`).trim().replace(/\/+$/, '');
+    const parsedPort = Number(publicHttpsPort || PUBLIC_HTTPS_PORT);
+    const cleanHttpsPort = Number.isFinite(parsedPort) && parsedPort >= 1 && parsedPort <= 65535 ? Math.round(parsedPort) : PUBLIC_HTTPS_PORT;
+    const fallbackAppUrl = cleanHttpsPort !== 443 ? `https://${cleanDomain}:${cleanHttpsPort}` : `https://${cleanDomain}`;
+    const cleanUrl = (appUrl || fallbackAppUrl).trim().replace(/\/+$/, '');
     const cleanAdminDomain = (adminDomain || `admin.${cleanDomain}`).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
     const holdMins = Math.min(60, Math.max(5, Number(reservationHoldMinutes || 15)));
     const driver = storageDriver === 's3' ? 's3' : 'local';
@@ -3523,7 +3530,8 @@ export function createApiRouter() {
        ON CONFLICT(key) DO UPDATE SET value = excluded.value`
     );
     upsert.run('server_domain', cleanDomain || SERVER_DOMAIN);
-    upsert.run('app_url', cleanUrl.startsWith('http') ? cleanUrl : `https://${cleanDomain}`);
+    upsert.run('public_https_port', String(cleanHttpsPort));
+    upsert.run('app_url', cleanUrl.startsWith('http') ? cleanUrl : fallbackAppUrl);
     upsert.run('admin_domain', cleanAdminDomain);
     upsert.run('admin_email', (adminEmail || '').trim());
     upsert.run('default_timezone', (defaultTimezone || 'Europe/Madrid').trim());
@@ -3533,6 +3541,7 @@ export function createApiRouter() {
 
     logAudit(req.session!.uid, 'update_platform_settings', 'platform_settings', 'global', null, {
       serverDomain: cleanDomain,
+      publicHttpsPort: cleanHttpsPort,
       storageDriver: driver,
     });
     res.json({ ok: true, platformSettings: getPlatformConfig() });

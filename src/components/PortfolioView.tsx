@@ -3,6 +3,7 @@ import { Heart, Flag, X, Play } from 'lucide-react';
 import { AuthUser, PortfolioItem } from '../types';
 import { apiFetch, safeImageUrl } from '../lib/api';
 import { AppRoute } from './Navbar';
+import { useI18n } from '../lib/i18n';
 
 interface PortfolioViewProps {
   user: AuthUser | null;
@@ -11,6 +12,7 @@ interface PortfolioViewProps {
 }
 
 export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioViewProps) {
+  const { t } = useI18n();
   const [category, setCategory] = useState('all');
   const [items, setItems] = useState<PortfolioItem[]>([]);
   const [lightbox, setLightbox] = useState<PortfolioItem | null>(null);
@@ -60,9 +62,9 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
     <div className="max-w-[1280px] mx-auto px-4 sm:px-6 py-10 space-y-8 pb-20">
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-[#E6E5E1] pb-6">
         <div>
-          <h1 className="font-display text-3xl font-bold text-[#121316]">Portfolio Profesional MYBARBER</h1>
+          <h1 className="font-display text-3xl font-bold text-[#121316]">{t('port.title')}</h1>
           <p className="text-sm text-[#525866] mt-1">
-            Explora trabajos reales subidos por barberos y peluqueros. Reserva directamente desde cualquier estilo.
+            {t('port.subtitle')}
           </p>
         </div>
         <div className="flex flex-wrap gap-1.5">
@@ -75,7 +77,7 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
                 category === cat ? 'bg-[#121316] text-white border-[#121316]' : 'bg-white text-[#525866] border-[#E6E5E1]'
               }`}
             >
-              {cat === 'all' ? 'Todos' : cat}
+              {cat === 'all' ? t('port.all') : cat}
             </button>
           ))}
         </div>
@@ -177,7 +179,7 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
                   }}
                   className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg whitespace-nowrap cursor-pointer"
                 >
-                  Reservar este estilo
+                  {t('port.bookStyle')}
                 </button>
               )}
             </div>
@@ -188,17 +190,17 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
       {reportTarget && (
         <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4">
           <div className="bg-white rounded-xl max-w-md w-full p-6 space-y-4">
-            <h3 className="font-display font-semibold text-[#121316]">Denunciar publicación</h3>
+            <h3 className="font-display font-semibold text-[#121316]">{t('port.reportTitle')}</h3>
             <textarea
               rows={3}
               value={reportReason}
               onChange={(e) => setReportReason(e.target.value)}
-              placeholder="Indica el motivo (contenido inapropiado, sin consentimiento, spam...)"
+              placeholder="..."
               className="w-full p-3 text-sm border border-[#D8D7D2] rounded-lg"
             />
             <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setReportTarget(null)} className="px-4 py-2 text-xs text-[#525866]">Cancelar</button>
-              <button type="button" onClick={submitReport} className="px-4 py-2 bg-[#DC2626] text-white text-xs font-medium rounded-lg">Enviar denuncia</button>
+              <button type="button" onClick={() => setReportTarget(null)} className="px-4 py-2 text-xs text-[#525866]">{t('port.cancel')}</button>
+              <button type="button" onClick={submitReport} className="px-4 py-2 bg-[#DC2626] text-white text-xs font-medium rounded-lg">{t('port.sendReport')}</button>
             </div>
           </div>
         </div>

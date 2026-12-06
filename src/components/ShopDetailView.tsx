@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair, MessageSquare } from 'lucide-react';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { ChatLaunchTarget, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
@@ -50,6 +51,7 @@ interface ShopDetailPayload {
 }
 
 export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDetailViewProps) {
+  const { t } = useI18n();
   const [data, setData] = useState<ShopDetailPayload | null>(null);
   const [selectedBranchId, setSelectedBranchId] = useState<string>('');
   const [loading, setLoading] = useState(true);
@@ -109,7 +111,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
         onClick={() => onNavigate({ view: 'explore' })}
         className="inline-flex items-center gap-1.5 text-xs font-medium text-[#525866] hover:text-[#121316] cursor-pointer"
       >
-        <ArrowLeft className="w-4 h-4" /> Volver al marketplace
+        <ArrowLeft className="w-4 h-4" /> {t('shop.backMarket')}
       </button>
 
       {/* Shop Header */}
@@ -139,7 +141,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                   onClick={() => onStartChat({ barbershopId: shop.id, contextType: 'shop', contextLabel: shop.name })}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#121316] text-[#121316] rounded-lg font-medium hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
                 >
-                  <MessageSquare className="w-3.5 h-3.5" /> Chatear con la barbería
+                  <MessageSquare className="w-3.5 h-3.5" /> {t('shop.chatShop')}
                 </button>
               )}
             </div>
@@ -147,7 +149,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
 
           {/* Branch Selector */}
           <div className="space-y-2 pt-4 border-t border-[#E6E5E1]">
-            <p className="text-xs font-medium text-[#525866]">Sucursal seleccionada</p>
+            <p className="text-xs font-medium text-[#525866]">{t('shop.branchSelected')}</p>
             <div className="flex flex-wrap gap-2">
               {branches.map((br) => (
                 <button
@@ -203,7 +205,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
               return (
                 <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866] pt-1">
                   <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {activeBranch.address_line}, {activeBranch.city} ({activeBranch.postal_code})</span>
-                  <span className="inline-flex items-center gap-1"><Armchair className="w-3.5 h-3.5" /> {branchSeats.length} sillones activos</span>
+                  <span className="inline-flex items-center gap-1"><Armchair className="w-3.5 h-3.5" /> {t('shop.activeSeats', { count: branchSeats.length })}</span>
                   <span className="inline-flex items-center gap-1"><Clock className="w-3.5 h-3.5" /> {hoursText}</span>
                 </div>
               );
@@ -215,7 +217,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
       {/* Services & Team Grid */}
       <div className="grid lg:grid-cols-12 gap-8">
         <div className="lg:col-span-7 space-y-4">
-          <h2 className="font-display text-xl font-bold text-[#121316]">Carta de Servicios</h2>
+          <h2 className="font-display text-xl font-bold text-[#121316]">{t('shop.servicesTitle')}</h2>
           <div className="bg-white border border-[#E6E5E1] rounded-xl divide-y divide-[#F0EFEA]">
             {services.map((svc) => (
               <div key={svc.id} className="p-4 sm:p-5 flex items-center justify-between gap-4">
@@ -232,7 +234,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                     onClick={() => triggerBooking(svc.id)}
                     className="px-3.5 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
                   >
-                    Reservar
+                    {t('mkt.book')}
                   </button>
                 </div>
               </div>
@@ -241,7 +243,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
         </div>
 
         <div className="lg:col-span-5 space-y-4">
-          <h2 className="font-display text-xl font-bold text-[#121316]">Equipo y Profesionales</h2>
+          <h2 className="font-display text-xl font-bold text-[#121316]">{t('shop.teamTitle')}</h2>
           <div className="space-y-3">
             {team.map((member) => (
               <div key={member.id} className="p-4 bg-white border border-[#E6E5E1] rounded-xl flex items-center justify-between gap-3">
@@ -279,14 +281,14 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                     onClick={() => onNavigate({ view: 'pro', slug: member.slug })}
                     className="text-xs font-medium text-[#525866] hover:text-[#121316] cursor-pointer"
                   >
-                    Perfil
+                    {t('shop.profile')}
                   </button>
                   <button
                     type="button"
                     onClick={() => triggerBooking(undefined, member)}
                     className="px-3 py-1.5 border border-[#121316] text-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
                   >
-                    Cita
+                    {t('shop.appt')}
                   </button>
                 </div>
               </div>
@@ -298,7 +300,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
       {/* Gallery & Reviews */}
       {gallery.length > 0 && (
         <div className="space-y-4">
-          <h2 className="font-display text-xl font-bold text-[#121316]">Galería de Trabajos</h2>
+          <h2 className="font-display text-xl font-bold text-[#121316]">{t('shop.galleryTitle')}</h2>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {gallery.map((item) => (
               <div key={item.id} className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
@@ -309,7 +311,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                 </div>
                 <div className="p-4">
                   <p className="font-medium text-sm text-[#121316]">{item.title}</p>
-                  <p className="text-xs text-[#525866] mt-0.5">{item.category} · Por {item.professional_name}</p>
+                  <p className="text-xs text-[#525866] mt-0.5">{item.category} · {item.professional_name}</p>
                 </div>
               </div>
             ))}
@@ -319,7 +321,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
 
       {reviews.length > 0 && (
         <div className="space-y-4">
-          <h2 className="font-display text-xl font-bold text-[#121316]">Opiniones Verificadas</h2>
+          <h2 className="font-display text-xl font-bold text-[#121316]">{t('shop.reviewsTitle')}</h2>
           <div className="grid md:grid-cols-2 gap-4">
             {reviews.map((rev) => (
               <div key={rev.id} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-2">

@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { X, ShieldCheck, KeyRound, ArrowLeft } from 'lucide-react';
 import { AuthUser } from '../types';
 import { apiFetch, setAuthToken } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 
 interface AuthModalProps {
   isOpen: boolean;
@@ -10,6 +11,7 @@ interface AuthModalProps {
 }
 
 export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
+  const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'register' | 'claim'>('login');
   const [superadminClaimed, setSuperadminClaimed] = useState<boolean>(true);
   const [hasEnvPasscode, setHasEnvPasscode] = useState<boolean>(false);
@@ -124,14 +126,14 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
         <div className="flex items-center justify-between px-6 py-4 border-b border-[#E6E5E1]">
           <h2 className="font-display text-lg font-semibold text-[#121316]">
             {mfaTicket
-              ? 'Verificación en dos pasos (MFA)'
+              ? t('auth.mfaTitle')
               : mode === 'login'
-              ? 'Iniciar sesión'
+              ? t('auth.loginTitle')
               : mode === 'claim'
-              ? 'Configurar Superadministrador'
-              : 'Crear cuenta MYBARBER'}
+              ? t('auth.claimTitle')
+              : t('auth.registerTitle')}
           </h2>
-          <button type="button" onClick={onClose} className="p-1.5 text-[#525866] hover:text-[#121316] rounded-lg" aria-label="Cerrar">
+          <button type="button" onClick={onClose} className="p-1.5 text-[#525866] hover:text-[#121316] rounded-lg" aria-label="Close">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -140,20 +142,18 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
           <form onSubmit={handleMfaSubmit} className="p-6 space-y-4">
             <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
               <KeyRound className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
-              <span>
-                Introduce el código de 6 dígitos de tu app autenticadora para <strong className="text-[#121316]">{mfaHintName}</strong> (o un código de recuperación de un solo uso).
-              </span>
+              <span>{t('auth.mfaHint', { name: mfaHintName })}</span>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#525866] mb-1">Código de verificación</label>
+              <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.mfaCodeLabel')}</label>
               <input
                 type="text"
                 required
                 autoFocus
                 value={mfaCode}
                 onChange={(e) => setMfaCode(e.target.value.toUpperCase())}
-                placeholder="123456 o XXXX-XXXX"
+                placeholder="123456 / XXXX-XXXX"
                 className="w-full px-3 py-2.5 text-center font-mono-num text-base tracking-widest border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
               />
             </div>
@@ -170,14 +170,14 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                 }}
                 className="inline-flex items-center gap-1 px-3 py-2.5 text-xs font-medium border border-[#D8D7D2] text-[#525866] rounded-lg hover:text-[#121316] cursor-pointer"
               >
-                <ArrowLeft className="w-3.5 h-3.5" /> Volver
+                <ArrowLeft className="w-3.5 h-3.5" /> {t('auth.back')}
               </button>
               <button
                 type="submit"
                 disabled={loading}
                 className="flex-1 py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors disabled:opacity-60 cursor-pointer"
               >
-                {loading ? 'Verificando...' : 'Verificar y entrar'}
+                {loading ? t('auth.verifying') : t('auth.verifyEnter')}
               </button>
             </div>
           </form>
@@ -192,7 +192,7 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                     mode === 'login' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
                   }`}
                 >
-                  Entrar
+                  {t('auth.tabLogin')}
                 </button>
                 <button
                   type="button"
@@ -201,7 +201,7 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                     mode === 'register' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
                   }`}
                 >
-                  Registrarse
+                  {t('auth.tabRegister')}
                 </button>
                 {!superadminClaimed && !hasEnvPasscode && (
                   <button
@@ -227,12 +227,12 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
 
               {mode === 'register' && (
                 <div>
-                  <label className="block text-xs font-medium text-[#525866] mb-1.5">Tipo de cuenta</label>
+                  <label className="block text-xs font-medium text-[#525866] mb-1.5">{t('auth.accountType')}</label>
                   <div className="grid grid-cols-3 gap-1.5">
                     {[
-                      { id: 'client', label: 'Cliente' },
-                      { id: 'independent_pro', label: 'Profesional' },
-                      { id: 'barbershop_admin', label: 'Barbería' },
+                      { id: 'client', label: t('auth.roleClient') },
+                      { id: 'independent_pro', label: t('auth.rolePro') },
+                      { id: 'barbershop_admin', label: t('auth.roleShop') },
                     ].map((opt) => (
                       <button
                         key={opt.id}
@@ -253,39 +253,39 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
 
               {(mode === 'register' || mode === 'claim') && (
                 <div>
-                  <label className="block text-xs font-medium text-[#525866] mb-1">Nombre completo</label>
+                  <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.fullName')}</label>
                   <input
                     type="text"
                     required
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder="Ej. Álvaro Mendoza"
+                    placeholder="Álvaro Mendoza"
                     className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                   />
                 </div>
               )}
 
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1">Correo electrónico</label>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.email')}</label>
                 <input
                   type="email"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="correo@ejemplo.es"
+                  placeholder="name@example.com"
                   className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1">Contraseña</label>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.password')}</label>
                 <input
                   type="password"
                   required
                   minLength={6}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Mínimo 6 caracteres"
+                  placeholder={t('auth.passwordMin')}
                   className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                 />
               </div>
@@ -293,7 +293,7 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
               {mode === 'register' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#525866] mb-1">Teléfono</label>
+                    <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.phone')}</label>
                     <input
                       type="tel"
                       value={phone}
@@ -303,7 +303,7 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#525866] mb-1">Ciudad</label>
+                    <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.city')}</label>
                     <input
                       type="text"
                       value={city}
@@ -317,18 +317,18 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
               {mode === 'register' && role === 'barbershop_admin' && (
                 <div className="space-y-3 pt-1">
                   <div>
-                    <label className="block text-xs font-medium text-[#525866] mb-1">Nombre de la barbería</label>
+                    <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.shopName')}</label>
                     <input
                       type="text"
                       required
                       value={shopName}
                       onChange={(e) => setShopName(e.target.value)}
-                      placeholder="Ej. Cortesía Barber Club"
+                      placeholder="Barber Club"
                       className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-[#525866] mb-1">Dirección de la sede principal</label>
+                    <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.mainAddress')}</label>
                     <input
                       type="text"
                       required
@@ -349,12 +349,12 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                 className="w-full py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors disabled:opacity-60 cursor-pointer"
               >
                 {loading
-                  ? 'Procesando...'
+                  ? t('auth.processing')
                   : mode === 'login'
-                  ? 'Entrar a MYBARBER'
+                  ? t('auth.enterBtn')
                   : mode === 'claim'
-                  ? 'Reclamar acceso Superadmin'
-                  : 'Crear cuenta y entrar'}
+                  ? t('auth.claimBtn')
+                  : t('auth.registerBtn')}
               </button>
             </form>
           </>

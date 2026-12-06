@@ -35,7 +35,7 @@ export function ApiDocsView() {
       <div className="border-b border-[#E6E5E1] pb-6 space-y-2">
         <h1 className="font-display text-3xl font-bold text-[#121316]">API Centralizada REST &amp; Arquitectura de Servidor</h1>
         <p className="text-sm text-[#525866]">
-          Dominio de producción configurado: <span className="font-mono-num font-semibold text-[#121316]">https://{SERVER_DOMAIN}/api/v1</span>
+          Endpoint HTTPS LAN (puerto 5687): <span className="font-mono-num font-semibold text-[#121316]">https://{SERVER_DOMAIN}:5687/api/v1</span> · El reenvío de puerto WAN en el router se gestiona externamente.
         </p>
       </div>
 
@@ -46,10 +46,10 @@ export function ApiDocsView() {
             <Terminal className="w-4 h-4 text-[#9A6B2F]" /> Instalador Ubuntu (install.sh)
           </div>
           <p className="text-xs text-[#525866] leading-relaxed">
-            Despliegue automático en Ubuntu Server LTS con Nginx, PostgreSQL, Redis, PHP-FPM, FFmpeg, Certbot HTTPS, UFW y backups en <span className="font-mono-num">/opt/mybarber</span>.
+            Despliegue automático en Ubuntu Server LTS con Nginx HTTPS (5687), PostgreSQL, Redis, FFmpeg, UFW y backups en <span className="font-mono-num">/opt/mybarber</span>.
           </p>
           <code className="block p-2 bg-[#F8F8F7] border border-[#E6E5E1] rounded text-[11px] font-mono-num text-[#121316]">
-            sudo ./install.sh --domain {SERVER_DOMAIN}
+            sudo ./install.sh --domain {SERVER_DOMAIN} --https-port 5687
           </code>
         </div>
 
@@ -61,7 +61,7 @@ export function ApiDocsView() {
             Cliente móvil multiplataforma en <span className="font-mono-num">mobile/flutter_app/</span> apuntando al backend único sin duplicar lógica de negocio.
           </p>
           <code className="block p-2 bg-[#F8F8F7] border border-[#E6E5E1] rounded text-[11px] font-mono-num text-[#121316]">
-            API_BASE_URL=https://{SERVER_DOMAIN}/api/v1
+            SERVER_DOMAIN={SERVER_DOMAIN} HTTPS_PORT=5687 ./mobile/flutter_app/build_apk.sh
           </code>
         </div>
 

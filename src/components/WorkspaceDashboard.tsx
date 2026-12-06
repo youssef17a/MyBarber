@@ -1,6 +1,8 @@
 import { FormEvent, useEffect, useState } from 'react';
 import {
   Calendar,
+  Check,
+  Copy,
   CreditCard,
   Download,
   Image as ImageIcon,
@@ -8,15 +10,20 @@ import {
   Mail,
   MapPin,
   MessageSquare,
+  Play,
   Scissors,
+  Server,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Star,
   Store,
+  Terminal,
   Users,
 } from 'lucide-react';
 import { AuthUser, BookingRow, ChatLaunchTarget, PaymentRecord, PortfolioItem, PromotionItem, ServiceItem } from '../types';
 import { apiFetch, formatEur, safeImageUrl, SERVER_DOMAIN, setAuthToken } from '../lib/api';
+import { useI18n } from '../lib/i18n';
 import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
 import { ChatWorkspace } from './ChatWorkspace';
 import { SecurityMfaPanel } from './SecurityMfaPanel';
@@ -46,6 +53,7 @@ export function WorkspaceDashboard({
   unreadChatCount = 0,
   onUnreadChatChange,
 }: WorkspaceDashboardProps) {
+  const { t, intlLocale } = useI18n();
   const [section, setSection] = useState<string>(() => {
     if (requestedSection) return requestedSection;
     if (user.role === 'superadmin') return 'super_finance';
@@ -110,13 +118,21 @@ export function WorkspaceDashboard({
     envStatus?: Array<{ key: string; configured: boolean; displayValue: string; scope: string }>;
   } | null>(null);
   const [cfgDomain, setCfgDomain] = useState(SERVER_DOMAIN);
-  const [cfgAppUrl, setCfgAppUrl] = useState(`https://${SERVER_DOMAIN}`);
+  const [cfgHttpsPort, setCfgHttpsPort] = useState('5687');
+  const [cfgAppUrl, setCfgAppUrl] = useState(`https://${SERVER_DOMAIN}:5687`);
   const [cfgAdminDomain, setCfgAdminDomain] = useState(`admin.${SERVER_DOMAIN}`);
   const [cfgAdminEmail, setCfgAdminEmail] = useState('');
   const [cfgTimezone, setCfgTimezone] = useState('Europe/Madrid');
   const [cfgCurrency, setCfgCurrency] = useState('EUR');
   const [cfgStorageDriver, setCfgStorageDriver] = useState('local');
   const [cfgHoldMinutes, setCfgHoldMinutes] = useState('15');
+  const [copiedCmdKey, setCopiedCmdKey] = useState<string | null>(null);
+  const [openApiSpec, setOpenApiSpec] = useState<{
+    openapi: string;
+    paths: Record<string, Record<string, { tags?: string[]; summary?: string }>>;
+  } | null>(null);
+  const [apiTestOutput, setApiTestOutput] = useState<string>('');
+  const [apiTesting, setApiTesting] = useState(false);
   const [smtpHost, setSmtpHost] = useState('');
   const [smtpPort, setSmtpPort] = useState('587');
   const [smtpUser, setSmtpUser] = useState('');
@@ -168,15 +184,21 @@ export function WorkspaceDashboard({
         setSmtpFromAddress(saRes.smtp?.from_address || `no-reply@${SERVER_DOMAIN}`);
         setSmtpFromName(saRes.smtp?.from_name || 'MYBARBER');
         if (saRes.platformSettings) {
-          setCfgDomain(saRes.platformSettings.server_domain || SERVER_DOMAIN);
-          setCfgAppUrl(saRes.platformSettings.app_url || `https://${SERVER_DOMAIN}`);
-          setCfgAdminDomain(saRes.platformSettings.admin_domain || `admin.${SERVER_DOMAIN}`);
+          const dom = saRes.platformSettings.server_domain || SERVER_DOMAIN;
+          const port = saRes.platformSettings.public_https_port || '5687';
+          setCfgDomain(dom);
+          setCfgHttpsPort(port);
+          setCfgAppUrl(saRes.platformSettings.app_url || `https://${dom}${port === '443' ? '' : `:${port}`}`);
+          setCfgAdminDomain(saRes.platformSettings.admin_domain || `admin.${dom}`);
           setCfgAdminEmail(saRes.platformSettings.admin_email || '');
           setCfgTimezone(saRes.platformSettings.default_timezone || 'Europe/Madrid');
           setCfgCurrency(saRes.platformSettings.default_currency || 'EUR');
           setCfgStorageDriver(saRes.platformSettings.storage_driver || 'local');
           setCfgHoldMinutes(saRes.platformSettings.reservation_hold_minutes || '15');
         }
+        apiFetch<{ openapi: string; paths: Record<string, Record<string, { tags?: string[]; summary?: string }>> }>('/openapi.json')
+          .then(setOpenApiSpec)
+          .catch(() => {});
         const activeTpl = saRes.emailTemplates?.find((t) => t.code === selectedTplCode) || saRes.emailTemplates?.[0];
         if (activeTpl) {
           setSelectedTplCode(activeTpl.code);
@@ -203,6 +225,24 @@ export function WorkspaceDashboard({
   const notifyOk = (msg: string) => {
     setStatusMsg(msg);
     setErrorMsg('');
+  };
+
+  const copyCommand = (key: string, value: string) => {
+    navigator.clipboard?.writeText(value).catch(() => {});
+    setCopiedCmdKey(key);
+    setTimeout(() => setCopiedCmdKey((prev) => (prev === key ? null : prev)), 2000);
+  };
+
+  const runApiLiveTest = async (endpoint: string) => {
+    setApiTesting(true);
+    try {
+      const data = await apiFetch<unknown>(endpoint);
+      setApiTestOutput(JSON.stringify(data, null, 2));
+    } catch (err) {
+      setApiTestOutput(`Error: ${(err as Error).message}`);
+    } finally {
+      setApiTesting(false);
+    }
   };
 
   const handleLogout = () => {
@@ -339,38 +379,38 @@ export function WorkspaceDashboard({
   const menuItems =
     user.role === 'superadmin'
       ? [
-          { id: 'super_finance', label: 'Finanzas y KPIs', icon: CreditCard },
-          { id: 'super_payments', label: 'Pagos y Transacciones', icon: CreditCard },
-          { id: 'super_tenants', label: 'Barberías y Profesionales', icon: Store },
-          { id: 'super_moderation', label: 'Moderación y Comisiones', icon: ShieldAlert },
-          { id: 'super_smtp', label: 'Servidor, Variables y SMTP', icon: Mail },
-          { id: 'super_audit', label: 'Usuarios y Auditoría', icon: Users },
-          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
-          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
+          { id: 'super_finance', label: t('dash.menu.super_finance'), icon: CreditCard },
+          { id: 'super_payments', label: t('dash.menu.super_payments'), icon: CreditCard },
+          { id: 'super_tenants', label: t('dash.menu.super_tenants'), icon: Store },
+          { id: 'super_moderation', label: t('dash.menu.super_moderation'), icon: ShieldAlert },
+          { id: 'super_smtp', label: t('dash.menu.super_smtp'), icon: Mail },
+          { id: 'super_audit', label: t('dash.menu.super_audit'), icon: Users },
+          { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
+          { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
         ]
       : user.role === 'barbershop_admin'
       ? [
-          { id: 'shop_overview', label: 'Agenda y Calendario', icon: Calendar },
-          { id: 'shop_team', label: 'Equipo y Peluqueros', icon: Users },
-          { id: 'shop_infra', label: 'Mi Barbería y Sedes', icon: Store },
-          { id: 'shop_catalog', label: 'Servicios y Cupones', icon: Scissors },
-          { id: 'shop_billing', label: 'Suscripción y Pagos', icon: CreditCard },
-          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
-          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
+          { id: 'shop_overview', label: t('dash.menu.shop_overview'), icon: Calendar },
+          { id: 'shop_team', label: t('dash.menu.shop_team'), icon: Users },
+          { id: 'shop_infra', label: t('dash.menu.shop_infra'), icon: Store },
+          { id: 'shop_catalog', label: t('dash.menu.shop_catalog'), icon: Scissors },
+          { id: 'shop_billing', label: t('dash.menu.shop_billing'), icon: CreditCard },
+          { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
+          { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
         ]
       : user.role === 'barber' || user.role === 'independent_pro'
       ? [
-          { id: 'pro_agenda', label: 'Agenda y Ganancias', icon: Calendar },
-          { id: 'pro_portfolio', label: 'Mi Portfolio', icon: ImageIcon },
-          { id: 'pro_services', label: 'Servicios y Domicilio', icon: MapPin },
-          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
-          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
+          { id: 'pro_agenda', label: t('dash.menu.pro_agenda'), icon: Calendar },
+          { id: 'pro_portfolio', label: t('dash.menu.pro_portfolio'), icon: ImageIcon },
+          { id: 'pro_services', label: t('dash.menu.pro_services'), icon: MapPin },
+          { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
+          { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
         ]
       : [
-          { id: 'client_bookings', label: 'Mis Reservas', icon: Calendar },
-          { id: 'messages', label: 'Mensajes', icon: MessageSquare },
-          { id: 'client_loyalty', label: 'Fidelización y RGPD', icon: Star },
-          { id: 'security_mfa', label: 'Seguridad y MFA', icon: ShieldCheck },
+          { id: 'client_bookings', label: t('dash.menu.client_bookings'), icon: Calendar },
+          { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
+          { id: 'client_loyalty', label: t('dash.menu.client_loyalty'), icon: Star },
+          { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
         ];
 
   return (
@@ -381,7 +421,7 @@ export function WorkspaceDashboard({
           <div className="pb-3 border-b border-[#F0EFEA]">
             <p className="font-display font-semibold text-[#121316] truncate">{user.fullName}</p>
             <p className="text-xs text-[#525866] truncate">{user.email}</p>
-            <p className="text-xs font-mono-num text-[#9A6B2F] mt-1">Rol: {user.role}</p>
+            <p className="text-xs font-mono-num text-[#9A6B2F] mt-1">{t('dash.role')} {user.role}</p>
             {user.impersonatedBy && (
               <p className="text-[11px] text-[#DC2626] mt-1">Acceso delegado por {user.impersonatedBy}</p>
             )}
@@ -424,14 +464,14 @@ export function WorkspaceDashboard({
               onClick={onExitToPublic}
               className="w-full py-2 px-3 text-xs font-medium text-[#121316] border border-[#E6E5E1] rounded-lg hover:border-[#121316] cursor-pointer"
             >
-              Ir al Marketplace público
+              {t('dash.toPublic')}
             </button>
             <button
               type="button"
               onClick={handleLogout}
               className="w-full flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium text-[#DC2626] hover:bg-red-50 rounded-lg cursor-pointer"
             >
-              <LogOut className="w-3.5 h-3.5" /> Cerrar sesión
+              <LogOut className="w-3.5 h-3.5" /> {t('dash.logout')}
             </button>
           </div>
         </aside>
@@ -441,10 +481,12 @@ export function WorkspaceDashboard({
           {/* Context Breadcrumb */}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E6E5E1]">
             <p className="text-xs text-[#525866]">
-              Mi Panel / <span className="text-[#121316] font-medium">{menuItems.find((m) => m.id === section)?.label}</span>
+              {t('dash.myPanel')} / <span className="text-[#121316] font-medium">{menuItems.find((m) => m.id === section)?.label}</span>
             </p>
             {user.role === 'superadmin' && (
-              <span className="text-xs font-mono-num text-[#525866]">Servidor: {SERVER_DOMAIN}</span>
+              <span className="text-xs font-mono-num text-[#525866]">
+                {cfgDomain || SERVER_DOMAIN}:{cfgHttpsPort || '5687'}
+              </span>
             )}
           </div>
 
@@ -474,7 +516,7 @@ export function WorkspaceDashboard({
                           <span className="font-mono-num text-[#9A6B2F]">{b.booking_code}</span> · {b.service_name} con {b.professional_name}
                         </p>
                         <p className="text-xs text-[#525866] font-mono-num">
-                          {new Date(b.starts_at).toLocaleString('es-ES')} · {b.modality === 'home' ? `Domicilio (${b.home_address})` : `${b.barbershop_name || ''} ${b.seat_name || ''}`}
+                          {new Date(b.starts_at).toLocaleString(intlLocale)} · {b.modality === 'home' ? `Domicilio (${b.home_address})` : `${b.barbershop_name || ''} ${b.seat_name || ''}`}
                         </p>
                         <p className="text-xs text-[#525866]">
                           Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Importe: <span className="font-mono-num">{formatEur(b.total_cents)}</span>
@@ -654,7 +696,7 @@ export function WorkspaceDashboard({
                       <div key={b.id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="text-xs space-y-1">
                           <p className="font-semibold text-[#121316] text-sm">{b.client_name} · {b.service_name}</p>
-                          <p className="font-mono-num text-[#525866]">{new Date(b.starts_at).toLocaleString('es-ES')} · {b.modality === 'home' ? b.home_address : 'En local'}</p>
+                          <p className="font-mono-num text-[#525866]">{new Date(b.starts_at).toLocaleString(intlLocale)} · {b.modality === 'home' ? b.home_address : 'En local'}</p>
                           <p className="text-[#525866]">Estado: <span className="font-semibold text-[#121316]">{b.status}</span> · Neto: <span className="font-mono-num">{formatEur(b.seller_net_cents)}</span></p>
                         </div>
                         <div className="flex flex-wrap gap-2">
@@ -985,7 +1027,7 @@ export function WorkspaceDashboard({
                           {filteredPayments.map((py) => (
                             <tr key={py.id} className="hover:bg-[#FDFCFB]">
                               <td className="py-3 px-4 font-mono-num text-[#525866] whitespace-nowrap">
-                                {new Date(py.created_at).toLocaleString('es-ES', { dateStyle: 'short', timeStyle: 'short' })}
+                                {new Date(py.created_at).toLocaleString(intlLocale, { dateStyle: 'short', timeStyle: 'short' })}
                               </td>
                               <td className="py-3 px-4">
                                 <p className="font-semibold text-[#121316] font-mono-num">
@@ -1311,24 +1353,89 @@ export function WorkspaceDashboard({
             </div>
           )}
 
-          {section === 'super_smtp' && superData && (
+          {section === 'super_smtp' && superData && (() => {
+            const activeHost = (cfgDomain || SERVER_DOMAIN).trim();
+            const activePort = (cfgHttpsPort || '5687').trim();
+            const baseOrigin = `https://${activeHost}${activePort === '443' ? '' : `:${activePort}`}`;
+            const ubuntuInstallCmd = `sudo ./install.sh --domain ${activeHost} --https-port ${activePort} --email ${cfgAdminEmail.trim() || `admin@${activeHost}`}`;
+            const ubuntuStatusCmd = 'sudo /opt/mybarber/deploy/status.sh';
+            const apkBuildCmd = `SERVER_DOMAIN=${activeHost} HTTPS_PORT=${activePort} ./mobile/flutter_app/build_apk.sh`;
+            const apkInstallCmd = 'adb install -r mobile/flutter_app/build/app/outputs/flutter-apk/app-release.apk';
+
+            return (
             <div className="space-y-6">
+              {/* 1. Red LAN, Puerto HTTPS 5687 y Nota WAN Externa */}
               <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
-                <div>
-                  <h2 className="font-display font-semibold text-[#121316]">Variables de Plataforma y Dominio</h2>
-                  <p className="text-xs text-[#525866]">
-                    Configura dominio público, zona horaria, almacenamiento y tiempos de bloqueo directamente desde el panel.
-                  </p>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">
+                      <Server className="w-4 h-4 text-[#9A6B2F]" />
+                      Centro Unificado de Servidor, Red LAN ({activePort}) y Endpoints
+                    </h2>
+                    <p className="text-xs text-[#525866] mt-0.5">
+                      Todo lo necesario para configurar el dominio, red local HTTPS, despliegue Ubuntu, APK móvil, SMTP y API REST en un solo apartado.
+                    </p>
+                  </div>
+                  <span className="px-2.5 py-1 bg-[#FAF7F2] border border-[#E8DFD1] text-[#9A6B2F] text-[11px] font-mono-num font-semibold rounded-md">
+                    Nginx HTTPS LAN :{activePort} → Node :3000
+                  </span>
                 </div>
 
-                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">Dominio / IP LAN</p>
+                    <p className="font-mono-num font-semibold text-[#121316] mt-0.5 truncate">{activeHost}</p>
+                  </div>
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">HTTPS LAN (Nginx)</p>
+                    <p className="font-mono-num font-semibold text-[#15803D] mt-0.5 truncate">{baseOrigin}</p>
+                  </div>
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">API REST v1</p>
+                    <p className="font-mono-num font-semibold text-[#121316] mt-0.5 truncate">{baseOrigin}/api/v1</p>
+                  </div>
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">Chat WebSocket</p>
+                    <p className="font-mono-num font-semibold text-[#121316] mt-0.5 truncate">wss://{activeHost}{activePort === '443' ? '' : `:${activePort}`}/ws/chat</p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866]">
+                  <span className="font-semibold text-[#121316]">Puerto WAN / NAT del router (gestión externa):</span>{' '}
+                  el servidor escucha en el puerto HTTPS LAN <span className="font-mono-num font-semibold text-[#121316]">{activePort}</span> (UFW y Nginx ya quedan preparados para esa entrada). El reenvío de puerto WAN en tu router queda a tu cargo externamente.
+                </div>
+              </div>
+
+              {/* 2. Variables de Plataforma, Puerto HTTPS LAN y Dominio */}
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <label className="block text-xs text-[#525866] mb-1">Dominio principal (SERVER_DOMAIN)</label>
+                    <h2 className="font-display font-semibold text-[#121316]">Variables de Plataforma, Dominio y Puerto LAN</h2>
+                    <p className="text-xs text-[#525866]">
+                      Configura host, puerto HTTPS LAN ({activePort}), zona horaria, almacenamiento y tiempos de bloqueo directamente desde el panel.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setCfgAppUrl(baseOrigin)}
+                    className="px-3 py-1.5 text-xs border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
+                  >
+                    Sincronizar APP_URL ({baseOrigin})
+                  </button>
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-xs text-[#525866] mb-1">Dominio o IP LAN (SERVER_DOMAIN)</label>
                     <input type="text" value={cfgDomain} onChange={(e) => setCfgDomain(e.target.value)} placeholder="amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
+                    <label className="block text-xs text-[#525866] mb-1">Puerto HTTPS LAN (PUBLIC_HTTPS_PORT)</label>
+                    <input type="number" min={1} max={65535} value={cfgHttpsPort} onChange={(e) => setCfgHttpsPort(e.target.value)} placeholder="5687" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
                     <label className="block text-xs text-[#525866] mb-1">URL pública (APP_URL)</label>
-                    <input type="url" value={cfgAppUrl} onChange={(e) => setCfgAppUrl(e.target.value)} placeholder="https://amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="url" value={cfgAppUrl} onChange={(e) => setCfgAppUrl(e.target.value)} placeholder="https://amrani09.ddns.net:5687" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Dominio admin (ADMIN_DOMAIN)</label>
@@ -1368,6 +1475,7 @@ export function WorkspaceDashboard({
                           method: 'PUT',
                           body: JSON.stringify({
                             serverDomain: cfgDomain,
+                            publicHttpsPort: Number(cfgHttpsPort) || 5687,
                             appUrl: cfgAppUrl,
                             adminDomain: cfgAdminDomain,
                             adminEmail: cfgAdminEmail,
@@ -1377,7 +1485,7 @@ export function WorkspaceDashboard({
                             reservationHoldMinutes: Number(cfgHoldMinutes),
                           }),
                         });
-                        notifyOk('Variables de plataforma guardadas.');
+                        notifyOk('Variables de plataforma y puerto HTTPS LAN guardados.');
                         loadWorkspaceData();
                       } catch (err) {
                         setErrorMsg((err as Error).message);
@@ -1407,6 +1515,95 @@ export function WorkspaceDashboard({
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* 3. Despliegue Ubuntu Server & Compilación APK Android */}
+              <div className="grid md:grid-cols-2 gap-6">
+                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                  <div className="flex items-center gap-2 font-display font-semibold text-[#121316]">
+                    <Terminal className="w-4 h-4 text-[#9A6B2F]" /> Despliegue Ubuntu Server (Nginx HTTPS :{activePort})
+                  </div>
+                  <p className="text-xs text-[#525866] leading-relaxed">
+                    Instala dependencias, systemd, UFW y Nginx escuchando en HTTPS LAN <span className="font-mono-num font-semibold text-[#121316]">{activePort}</span> hacia el backend interno <span className="font-mono-num">127.0.0.1:3000</span>. Esquema PostgreSQL en <span className="font-mono-num">database/postgres_schema.sql</span>.
+                  </p>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-[#525866]">
+                      <span>Instalador completo en servidor:</span>
+                      <button
+                        type="button"
+                        onClick={() => copyCommand('ubuntu_install', ubuntuInstallCmd)}
+                        className="inline-flex items-center gap-1 text-[#121316] font-medium cursor-pointer"
+                      >
+                        {copiedCmdKey === 'ubuntu_install' ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+                        {copiedCmdKey === 'ubuntu_install' ? 'Copiado' : 'Copiar'}
+                      </button>
+                    </div>
+                    <code className="block p-2.5 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg text-[11px] font-mono-num text-[#121316] break-all">
+                      {ubuntuInstallCmd}
+                    </code>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-[#525866]">
+                      <span>Verificar salud y puertos locales:</span>
+                      <button
+                        type="button"
+                        onClick={() => copyCommand('ubuntu_status', ubuntuStatusCmd)}
+                        className="inline-flex items-center gap-1 text-[#121316] font-medium cursor-pointer"
+                      >
+                        {copiedCmdKey === 'ubuntu_status' ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+                        {copiedCmdKey === 'ubuntu_status' ? 'Copiado' : 'Copiar'}
+                      </button>
+                    </div>
+                    <code className="block p-2.5 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg text-[11px] font-mono-num text-[#121316] break-all">
+                      {ubuntuStatusCmd}
+                    </code>
+                  </div>
+                </div>
+
+                <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3">
+                  <div className="flex items-center gap-2 font-display font-semibold text-[#121316]">
+                    <Smartphone className="w-4 h-4 text-[#9A6B2F]" /> Compilación APK Android (Flutter)
+                  </div>
+                  <p className="text-xs text-[#525866] leading-relaxed">
+                    Genera el APK apuntando automáticamente a <span className="font-mono-num font-semibold text-[#121316]">{baseOrigin}/api/v1</span> desde <span className="font-mono-num">mobile/flutter_app/</span>.
+                  </p>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-[#525866]">
+                      <span>Compilar APK Release:</span>
+                      <button
+                        type="button"
+                        onClick={() => copyCommand('apk_build', apkBuildCmd)}
+                        className="inline-flex items-center gap-1 text-[#121316] font-medium cursor-pointer"
+                      >
+                        {copiedCmdKey === 'apk_build' ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+                        {copiedCmdKey === 'apk_build' ? 'Copiado' : 'Copiar'}
+                      </button>
+                    </div>
+                    <code className="block p-2.5 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg text-[11px] font-mono-num text-[#121316] break-all">
+                      {apkBuildCmd}
+                    </code>
+                  </div>
+
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-[11px] text-[#525866]">
+                      <span>Instalar APK por USB (adb):</span>
+                      <button
+                        type="button"
+                        onClick={() => copyCommand('apk_adb', apkInstallCmd)}
+                        className="inline-flex items-center gap-1 text-[#121316] font-medium cursor-pointer"
+                      >
+                        {copiedCmdKey === 'apk_adb' ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+                        {copiedCmdKey === 'apk_adb' ? 'Copiado' : 'Copiar'}
+                      </button>
+                    </div>
+                    <code className="block p-2.5 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg text-[11px] font-mono-num text-[#121316] break-all">
+                      {apkInstallCmd}
+                    </code>
+                  </div>
+                </div>
               </div>
 
               <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
@@ -1632,8 +1829,73 @@ export function WorkspaceDashboard({
                   </button>
                 </div>
               </div>
+
+              {/* 6. Explorador y Pruebas en Vivo de API REST / OpenAPI v1 */}
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-display font-semibold text-[#121316]">API REST v1 &amp; OpenAPI ({openApiSpec?.openapi || '3.0.3'})</h3>
+                    <p className="text-xs text-[#525866]">
+                      Base URL: <span className="font-mono-num font-semibold text-[#121316]">{baseOrigin}/api/v1</span>
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <a
+                      href="/api/v1/openapi.json"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg text-xs font-medium text-[#121316] hover:border-[#121316]"
+                    >
+                      Abrir openapi.json
+                    </a>
+                    <button
+                      type="button"
+                      onClick={() => runApiLiveTest('/health')}
+                      disabled={apiTesting}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
+                    >
+                      <Play className="w-3 h-3" /> Probar /health
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid lg:grid-cols-12 gap-4">
+                  <div className="lg:col-span-7 border border-[#E6E5E1] rounded-xl divide-y divide-[#F0EFEA] max-h-80 overflow-y-auto">
+                    {openApiSpec &&
+                      Object.entries(openApiSpec.paths).flatMap(([pathKey, methods]) =>
+                        Object.entries(methods).map(([method, meta]) => (
+                          <div key={`${method}-${pathKey}`} className="px-4 py-2.5 flex items-center justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono-num text-[11px] font-bold uppercase text-[#9A6B2F] w-11">{method}</span>
+                                <span className="font-mono-num text-xs font-medium text-[#121316] truncate">/api/v1{pathKey}</span>
+                              </div>
+                              <p className="text-[11px] text-[#525866] truncate">{meta.summary}</p>
+                            </div>
+                            {method === 'get' && !pathKey.includes('superadmin') && !pathKey.includes('shop') && !pathKey.includes('bookings') && !pathKey.includes('slots') && (
+                              <button
+                                type="button"
+                                onClick={() => runApiLiveTest(pathKey)}
+                                disabled={apiTesting}
+                                className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium border border-[#D8D7D2] rounded hover:border-[#121316] shrink-0 cursor-pointer"
+                              >
+                                <Play className="w-2.5 h-2.5" /> Probar
+                              </button>
+                            )}
+                          </div>
+                        ))
+                      )}
+                  </div>
+                  <div className="lg:col-span-5 bg-[#121316] text-white rounded-xl p-4">
+                    <pre className="text-[11px] font-mono-num text-emerald-300 overflow-x-auto max-h-72 leading-relaxed">
+                      {apiTestOutput || '// Pulsa "Probar /health" o un endpoint GET para verificar la respuesta JSON del servidor.'}
+                    </pre>
+                  </div>
+                </div>
+              </div>
             </div>
-          )}
+            );
+          })()}
 
           {section === 'super_audit' && superData && (
             <div className="space-y-6">
@@ -1770,7 +2032,7 @@ export function WorkspaceDashboard({
                       <span>
                         <span className="font-mono-num font-semibold text-[#121316]">{a.action}</span> · {a.actor_email || 'sistema'} {a.reason ? `(${a.reason})` : ''}
                       </span>
-                      <span className="font-mono-num text-[#525866] shrink-0">{new Date(a.created_at).toLocaleString('es-ES')}</span>
+                      <span className="font-mono-num text-[#525866] shrink-0">{new Date(a.created_at).toLocaleString(intlLocale)}</span>
                     </div>
                   ))}
                 </div>

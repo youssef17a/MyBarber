@@ -4,6 +4,7 @@ import { BarbershopCard, ProfessionalCard, PromotionItem, AuthUser } from '../ty
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
+import { useI18n } from '../lib/i18n';
 
 interface MarketplaceViewProps {
   initialModality?: 'all' | 'shop' | 'home';
@@ -14,6 +15,7 @@ interface MarketplaceViewProps {
 }
 
 export function MarketplaceView({ initialModality = 'all', user, onNavigate, onBook, onRequireAuth }: MarketplaceViewProps) {
+  const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [modality, setModality] = useState<'all' | 'shop' | 'home'>(initialModality);
   const [city, setCity] = useState('all');
@@ -77,15 +79,15 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
 
   const requestUserLocation = () => {
     if (!navigator.geolocation) {
-      setGeoMessage('Tu navegador no admite geolocalización.');
+      setGeoMessage(t('mkt.geoUnsupported'));
       return;
     }
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setGeoMessage(`Ubicación detectada (${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)}) — mostrando profesionales cercanos.`);
+        setGeoMessage(`GPS (${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)})`);
         setCity('Madrid');
       },
-      () => setGeoMessage('Permiso de ubicación denegado. Filtra manualmente por ciudad.')
+      () => setGeoMessage(t('mkt.geoDenied'))
     );
   };
 
@@ -98,13 +100,13 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
             <div className="lg:col-span-6 flex flex-col justify-between space-y-6">
               <div className="space-y-4">
                 <p className="text-xs font-medium text-[#9A6B2F] tracking-wide">
-                  Barberías seleccionadas y servicio a domicilio
+                  {t('mkt.kicker')}
                 </p>
                 <h1 className="font-display text-[clamp(2.25rem,3.6vw,3.35rem)] font-bold tracking-tight leading-[1.08] text-[#121316] text-balance">
-                  Encuentra tu barbero, compara trabajos reales y reserva en segundos.
+                  {t('mkt.title')}
                 </h1>
                 <p className="text-base text-[#525866] leading-relaxed max-w-xl">
-                  Explora barberías con local físico y peluqueros que atienden a domicilio con disponibilidad calculada en tiempo real.
+                  {t('mkt.subtitle')}
                 </p>
               </div>
 
@@ -117,17 +119,17 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                       type="text"
                       value={query}
                       onChange={(e) => setQuery(e.target.value)}
-                      placeholder="Buscar barbería, barbero, degradado, barba..."
+                      placeholder={t('mkt.searchPlaceholder')}
                       className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                     />
                   </div>
                   <select
                     value={city}
                     onChange={(e) => setCity(e.target.value)}
-                    aria-label="Filtrar por ciudad"
+                    aria-label={t('mkt.allCities')}
                     className="px-3 py-2.5 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                   >
-                    <option value="all">Todas las ciudades</option>
+                    <option value="all">{t('mkt.allCities')}</option>
                     <option value="Madrid">Madrid</option>
                     <option value="Barcelona">Barcelona</option>
                     <option value="Valencia">Valencia</option>
@@ -138,9 +140,9 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex flex-wrap items-center gap-1 p-1 bg-[#EAE9E4] rounded-lg">
                     {[
-                      { id: 'all', label: 'Todos' },
-                      { id: 'shop', label: 'En barbería' },
-                      { id: 'home', label: 'A domicilio' },
+                      { id: 'all', label: t('mkt.filterAll') },
+                      { id: 'shop', label: t('mkt.filterShop') },
+                      { id: 'home', label: t('mkt.filterHome') },
                     ].map((m) => (
                       <button
                         key={m.id}
@@ -161,7 +163,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#121316] hover:text-[#9A6B2F] transition-colors cursor-pointer"
                   >
                     <LocateFixed className="w-3.5 h-3.5" />
-                    Cerca de mí
+                    {t('mkt.nearMe')}
                   </button>
                 </div>
                 {geoMessage && <p className="text-xs text-[#525866]">{geoMessage}</p>}
@@ -172,7 +174,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
               <div className="relative h-full min-h-[280px] rounded-xl overflow-hidden border border-[#E6E5E1] bg-[#1C1E22]">
                 <img
                   src="/src/assets/images/hero_barbershop_studio_1796481143731.jpg"
-                  alt="Interior de barbería moderna con sillones de cuero y estaciones de nogal"
+                  alt="Navaja & Roble"
                   referrerPolicy="no-referrer"
                   className="w-full h-full object-cover"
                 />
@@ -180,14 +182,14 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                 <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between gap-4 text-white">
                   <div>
                     <p className="text-xs text-white/80">Navaja & Roble Barbería · Chamberí, Madrid</p>
-                    <p className="font-display text-lg font-semibold">Disponibilidad en sillones y reservas en tiempo real</p>
+                    <p className="font-display text-lg font-semibold">{t('mkt.val4Desc')}</p>
                   </div>
                   <button
                     type="button"
                     onClick={() => onNavigate({ view: 'shop', slug: 'navaja-y-roble-madrid' })}
                     className="px-3.5 py-2 bg-white text-[#121316] text-xs font-semibold rounded-lg hover:bg-[#F3F2EF] whitespace-nowrap shrink-0 cursor-pointer"
                   >
-                    Ver barbería
+                    {t('mkt.viewShop')}
                   </button>
                 </div>
               </div>
@@ -197,20 +199,20 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
           {/* 4-column Value Strip below hero */}
           <div className="mt-10 pt-8 border-t border-[#E6E5E1] grid grid-cols-2 lg:grid-cols-4 gap-6">
             <div>
-              <p className="font-mono-num text-lg font-semibold text-[#121316]">30 · 60 · 120 min</p>
-              <p className="text-xs text-[#525866] mt-0.5">Búsqueda por disponibilidad inmediata sin llamadas</p>
+              <p className="font-mono-num text-lg font-semibold text-[#121316]">{t('mkt.val1Title')}</p>
+              <p className="text-xs text-[#525866] mt-0.5">{t('mkt.val1Desc')}</p>
             </div>
             <div>
-              <p className="font-mono-num text-lg font-semibold text-[#121316]">100% Verificado</p>
-              <p className="text-xs text-[#525866] mt-0.5">Valoraciones reales exclusivas de citas completadas</p>
+              <p className="font-mono-num text-lg font-semibold text-[#121316]">{t('mkt.val2Title')}</p>
+              <p className="text-xs text-[#525866] mt-0.5">{t('mkt.val2Desc')}</p>
             </div>
             <div>
-              <p className="font-mono-num text-lg font-semibold text-[#121316]">Portfolio Portable</p>
-              <p className="text-xs text-[#525866] mt-0.5">Cada profesional conserva su historial y trabajos</p>
+              <p className="font-mono-num text-lg font-semibold text-[#121316]">{t('mkt.val3Title')}</p>
+              <p className="text-xs text-[#525866] mt-0.5">{t('mkt.val3Desc')}</p>
             </div>
             <div>
-              <p className="font-mono-num text-lg font-semibold text-[#121316]">En Local o Domicilio</p>
-              <p className="text-xs text-[#525866] mt-0.5">Cálculo automático de radio, ruta y desplazamiento</p>
+              <p className="font-mono-num text-lg font-semibold text-[#121316]">{t('mkt.val4Title')}</p>
+              <p className="text-xs text-[#525866] mt-0.5">{t('mkt.val4Desc')}</p>
             </div>
           </div>
         </div>
@@ -220,7 +222,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
       <section className="max-w-[1280px] mx-auto px-4 sm:px-6 space-y-8">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[#E6E5E1]">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-[#525866] mr-1">Especialidad:</span>
+            <span className="text-xs font-medium text-[#525866] mr-1">{t('mkt.specialty')}</span>
             {['all', 'Degradados', 'Barba', 'Corte Clásico', 'Corte Moderno'].map((sp) => (
               <button
                 key={sp}
@@ -232,7 +234,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                     : 'bg-white text-[#525866] border-[#E6E5E1] hover:border-[#121316]'
                 }`}
               >
-                {sp === 'all' ? 'Todas' : sp}
+                {sp === 'all' ? t('mkt.allSpecialties') : sp}
               </button>
             ))}
           </div>
@@ -241,13 +243,13 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
             <select
               value={availableWithin}
               onChange={(e) => setAvailableWithin(Number(e.target.value))}
-              aria-label="Disponibilidad inmediata"
+              aria-label={t('mkt.anyTime')}
               className="px-3 py-1.5 text-xs font-medium bg-white border border-[#E6E5E1] rounded-lg focus:outline-none focus:border-[#121316]"
             >
-              <option value={0}>Cualquier horario</option>
-              <option value={30}>Disponible en 30 min</option>
-              <option value={60}>Disponible en 60 min</option>
-              <option value={120}>Disponible en 120 min</option>
+              <option value={0}>{t('mkt.anyTime')}</option>
+              <option value={30}>{t('mkt.avail30')}</option>
+              <option value={60}>{t('mkt.avail60')}</option>
+              <option value={120}>{t('mkt.avail120')}</option>
             </select>
 
             <div className="flex p-0.5 bg-[#EAE9E4] rounded-lg">
@@ -258,7 +260,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                   viewMode === 'list' ? 'bg-white text-[#121316]' : 'text-[#525866]'
                 }`}
               >
-                Lista
+                {t('mkt.list')}
               </button>
               <button
                 type="button"
@@ -267,7 +269,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                   viewMode === 'map' ? 'bg-white text-[#121316]' : 'text-[#525866]'
                 }`}
               >
-                Mapa
+                {t('mkt.map')}
               </button>
             </div>
           </div>
@@ -284,11 +286,11 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
           <div className="bg-white border border-[#E6E5E1] rounded-xl p-6 space-y-4">
             <div className="flex items-center justify-between">
               <div>
-                <h2 className="font-display text-lg font-semibold text-[#121316]">Mapa de cobertura y establecimientos</h2>
-                <p className="text-xs text-[#525866]">Haz clic en cualquier marcador para abrir el perfil o reservar.</p>
+                <h2 className="font-display text-lg font-semibold text-[#121316]">{t('mkt.mapTitle')}</h2>
+                <p className="text-xs text-[#525866]">{t('mkt.mapSub')}</p>
               </div>
               <span className="text-xs font-mono-num text-[#525866]">
-                {barbershops.length} barberías · {professionals.length} profesionales
+                {barbershops.length} · {professionals.length}
               </span>
             </div>
 
@@ -333,8 +335,8 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
         {modality !== 'home' && (
           <div className="space-y-5">
             <div className="flex items-baseline justify-between">
-              <h2 className="font-display text-2xl font-bold text-[#121316]">Barberías y Peluquerías</h2>
-              <span className="text-xs font-mono-num text-[#525866]">{barbershops.length} establecimientos</span>
+              <h2 className="font-display text-2xl font-bold text-[#121316]">{t('mkt.shopsHeading')}</h2>
+              <span className="text-xs font-mono-num text-[#525866]">{barbershops.length} {t('mkt.establishmentsCount')}</span>
             </div>
 
             {loading ? (
@@ -343,7 +345,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
               </div>
             ) : barbershops.length === 0 ? (
               <p className="text-sm text-[#525866] py-8 border border-[#E6E5E1] bg-white rounded-xl text-center">
-                No hay barberías que coincidan con los filtros seleccionados.
+                {t('mkt.noShops')}
               </p>
             ) : (
               <div className="grid md:grid-cols-2 gap-6">
@@ -365,7 +367,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                       <button
                         type="button"
                         onClick={() => toggleFavorite('barbershop', shop.id)}
-                        aria-label={`Guardar ${shop.name} en favoritos`}
+                        aria-label={shop.name}
                         className="absolute top-3 right-3 p-2 bg-white/90 hover:bg-white rounded-lg text-[#121316] cursor-pointer"
                       >
                         <Heart className={`w-4 h-4 ${favorites.has(shop.id) ? 'fill-[#DC2626] text-[#DC2626]' : ''}`} />
@@ -381,7 +383,8 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                           </span>
                         </div>
                         <p className="text-xs text-[#525866]">
-                          {shop.city} · {shop.address_line} · {shop.branch_count} sede(s) · Desde <span className="font-mono-num font-medium text-[#121316]">{formatEur(shop.min_price_cents)}</span>
+                          {shop.city} · {shop.address_line} · {shop.branch_count} {t('mkt.branches')} · {t('mkt.from')}{' '}
+                          <span className="font-mono-num font-medium text-[#121316]">{formatEur(shop.min_price_cents)}</span>
                         </p>
                         <p className="text-sm text-[#525866] line-clamp-2 pt-1">{shop.description}</p>
                       </div>
@@ -392,7 +395,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                           onClick={() => onNavigate({ view: 'shop', slug: shop.slug })}
                           className="text-xs font-medium text-[#121316] hover:text-[#9A6B2F] inline-flex items-center gap-1 cursor-pointer"
                         >
-                          Ver servicios y equipo <ArrowRight className="w-3.5 h-3.5" />
+                          {t('mkt.viewServicesTeam')} <ArrowRight className="w-3.5 h-3.5" />
                         </button>
                         {shop.services.length > 0 && (
                           <button
@@ -400,7 +403,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                             onClick={() => onNavigate({ view: 'shop', slug: shop.slug })}
                             className="px-3.5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
                           >
-                            Reservar cita
+                            {t('mkt.bookAppt')}
                           </button>
                         )}
                       </div>
@@ -417,14 +420,14 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
         <div className="space-y-5">
           <div className="flex items-baseline justify-between">
             <h2 className="font-display text-2xl font-bold text-[#121316]">
-              Peluqueros a Domicilio
+              {t('mkt.homeProsHeading')}
             </h2>
-            <span className="text-xs font-mono-num text-[#525866]">{professionals.length} a domicilio</span>
+            <span className="text-xs font-mono-num text-[#525866]">{professionals.length} {t('mkt.homeCount')}</span>
           </div>
 
           {professionals.length === 0 ? (
             <p className="text-sm text-[#525866] py-8 border border-[#E6E5E1] bg-white rounded-xl text-center">
-              No hay peluqueros a domicilio disponibles con los filtros actuales.
+              {t('mkt.noHomePros')}
             </p>
           ) : (
             <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
@@ -450,14 +453,14 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                         <div>
                           <h3 className="font-display font-semibold text-[#121316] leading-tight">{pro.display_name}</h3>
                           <p className="text-xs text-[#525866] mt-0.5">
-                            {pro.home_base_city} · {pro.work_mode === 'home' ? 'A domicilio' : pro.work_mode === 'hybrid' ? 'Local y domicilio' : 'En barbería'}
+                            {pro.home_base_city} · {pro.work_mode === 'home' ? t('mkt.modeHome') : pro.work_mode === 'hybrid' ? t('mkt.modeHybrid') : t('mkt.modeShop')}
                           </p>
                         </div>
                       </div>
                       <button
                         type="button"
                         onClick={() => toggleFavorite('professional', pro.id)}
-                        aria-label={`Guardar a ${pro.display_name}`}
+                        aria-label={pro.display_name}
                         className="text-[#525866] hover:text-[#DC2626] cursor-pointer"
                       >
                         <Heart className={`w-4 h-4 ${favorites.has(pro.id) ? 'fill-[#DC2626] text-[#DC2626]' : ''}`} />
@@ -469,10 +472,10 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                         {pro.specialties.join(' · ')}
                       </p>
                       <p className="font-mono-num">
-                        {pro.rating_avg.toFixed(1)} ★ ({pro.rating_count}) · {pro.completed_services_count} servicios
+                        {pro.rating_avg.toFixed(1)} ★ ({pro.rating_count}) · {pro.completed_services_count} {t('mkt.servicesCount')}
                       </p>
                       {pro.next_slot_label && (
-                        <p className="text-[#15803D] font-medium font-mono-num">Próximo hueco: {pro.next_slot_label}</p>
+                        <p className="text-[#15803D] font-medium font-mono-num">{t('mkt.nextSlot')} {pro.next_slot_label}</p>
                       )}
                     </div>
                   </div>
@@ -483,7 +486,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                       onClick={() => onNavigate({ view: 'pro', slug: pro.slug })}
                       className="text-xs font-medium text-[#121316] hover:text-[#9A6B2F] cursor-pointer"
                     >
-                      Ver portfolio
+                      {t('mkt.viewPortfolio')}
                     </button>
                     <button
                       type="button"
@@ -502,7 +505,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                       }
                       className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
                     >
-                      Reservar
+                      {t('mkt.book')}
                     </button>
                   </div>
                 </article>
@@ -518,9 +521,9 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
             <div className="flex items-center justify-between">
               <h2 className="font-display text-lg font-semibold text-[#121316] flex items-center gap-2">
                 <Tag className="w-4 h-4 text-[#9A6B2F]" />
-                Promociones y Ofertas de Última Hora
+                {t('mkt.promosTitle')}
               </h2>
-              <span className="text-xs text-[#525866]">Aplica el código al reservar</span>
+              <span className="text-xs text-[#525866]">{t('mkt.promosHint')}</span>
             </div>
             <div className="grid md:grid-cols-2 gap-4">
               {promotions.map((promo) => (

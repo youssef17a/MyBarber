@@ -24,6 +24,7 @@ import {
   BookingRow,
   ChatLaunchTarget,
   CommissionRule,
+  PaymentMethodCode,
   PaymentRecord,
   PromotionItem,
   ReviewItem,
@@ -237,11 +238,22 @@ export function ShopBossWorkspace({
   const [uploadingId, setUploadingId] = useState<string | null>(null);
 
   // ---------------- SHOP PROFILE, BRANCHES & SEATS STATE ----------------
+  const parseMethods = (raw: unknown): PaymentMethodCode[] => {
+    if (Array.isArray(raw)) {
+      const valid = raw.filter((m): m is PaymentMethodCode => m === 'cash' || m === 'card' || m === 'bizum');
+      if (valid.length > 0) return valid;
+    }
+    return ['cash', 'card', 'bizum'];
+  };
+
   const [shopName, setShopName] = useState(String(shopData.shop.name || ''));
   const [shopDesc, setShopDesc] = useState(String(shopData.shop.description || ''));
   const [shopPhone, setShopPhone] = useState(String(shopData.shop.phone || ''));
   const [shopEmail, setShopEmail] = useState(String(shopData.shop.email || ''));
   const [shopInstagram, setShopInstagram] = useState(String(shopData.shop.instagram || ''));
+  const [acceptedMethods, setAcceptedMethods] = useState<PaymentMethodCode[]>(() =>
+    parseMethods(shopData.shop.accepted_payment_methods)
+  );
   const [savingShopProfile, setSavingShopProfile] = useState(false);
 
   const [branchName, setBranchName] = useState('');
@@ -287,6 +299,7 @@ export function ShopBossWorkspace({
     setShopPhone(String(shopData.shop.phone || ''));
     setShopEmail(String(shopData.shop.email || ''));
     setShopInstagram(String(shopData.shop.instagram || ''));
+    setAcceptedMethods(parseMethods(shopData.shop.accepted_payment_methods));
 
     if (!newEmpBranchId && shopData.branches[0]) setNewEmpBranchId(shopData.branches[0].id);
     if (!seatBranchId && shopData.branches[0]) setSeatBranchId(shopData.branches[0].id);
@@ -420,6 +433,10 @@ export function ShopBossWorkspace({
 
   const handleSaveShopProfile = async (e: FormEvent) => {
     e.preventDefault();
+    if (acceptedMethods.length === 0) {
+      setErrorMsg('Selecciona al menos un método de pago presencial.');
+      return;
+    }
     setSavingShopProfile(true);
     try {
       await apiFetch('/shop/profile', {
@@ -430,9 +447,10 @@ export function ShopBossWorkspace({
           phone: shopPhone,
           email: shopEmail,
           instagram: shopInstagram,
+          acceptedPaymentMethods: acceptedMethods,
         }),
       });
-      notifyOk('Datos de la barbería guardados.');
+      notifyOk('Datos y métodos de pago de la barbería guardados.');
       await onReload();
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -795,16 +813,6 @@ export function ShopBossWorkspace({
       setPromoTitle('');
       setPromoCode('');
       notifyOk('Promoción activada.');
-      await onReload();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const changePlan = async (planCode: string) => {
-    try {
-      await apiFetch('/shop/subscription/change', { method: 'POST', body: JSON.stringify({ planCode }) });
-      notifyOk(`Suscripción actualizada a plan ${planCode.toUpperCase()}.`);
       await onReload();
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -1903,13 +1911,53 @@ export function ShopBossWorkspace({
                   className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
                 />
               </div>
+              <div className="sm:col-span-2 pt-2 border-t border-[#F0EFEA] space-y-2">
+                <label className="block text-[11px] font-semibold text-[#121316]">
+                  Métodos de pago aceptados en el establecimiento
+                </label>
+                <div className="flex flex-wrap gap-3 text-xs">
+                  {(
+                    [
+                      { code: 'cash', label: 'Efectivo' },
+                      { code: 'card', label: 'Tarjeta (TPV en el local)' },
+                      { code: 'bizum', label: 'Bizum' },
+                    ] as const
+                  ).map((item) => {
+                    const checked = acceptedMethods.includes(item.code);
+                    return (
+                      <label
+                        key={item.code}
+                        className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${
+                          checked ? 'border-[#121316] bg-[#FAF7F2] text-[#121316] font-medium' : 'border-[#D8D7D2] text-[#525866]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) => {
+                            if (e.target.checked) {
+                              setAcceptedMethods((prev) => Array.from(new Set([...prev, item.code])));
+                            } else {
+                              setAcceptedMethods((prev) => (prev.length > 1 ? prev.filter((m) => m !== item.code) : prev));
+                            }
+                          }}
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#525866]">
+                  Los clientes abonarán el importe presencialmente en tu local mediante los métodos que actives aquí.
+                </p>
+              </div>
               <div className="sm:col-span-2 flex justify-end">
                 <button
                   type="submit"
                   disabled={savingShopProfile}
                   className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer disabled:opacity-50"
                 >
-                  {savingShopProfile ? 'Guardando...' : 'Guardar perfil de la barbería'}
+                  {savingShopProfile ? 'Guardando...' : 'Guardar perfil y métodos de pago'}
                 </button>
               </div>
             </form>
@@ -2632,49 +2680,20 @@ export function ShopBossWorkspace({
 
       <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h2 className="font-display font-semibold text-[#121316]">Stripe Connect (Pagos Marketplace)</h2>
-          <p className="text-xs text-[#525866]">Recibe liquidaciones automáticas de reservas online en tu cuenta bancaria.</p>
+          <h2 className="font-display font-semibold text-[#121316]">Cobro presencial en el establecimiento</h2>
+          <p className="text-xs text-[#525866] mt-0.5">
+            Todos los servicios se cobran en el local ({acceptedMethods.map((m) => (m === 'cash' ? 'Efectivo' : m === 'card' ? 'Tarjeta' : 'Bizum')).join(' · ')}). Los pagos online con tarjeta están deshabilitados.
+          </p>
         </div>
-        <button
-          type="button"
-          onClick={async () => {
-            try {
-              const r = await apiFetch<{ message: string }>('/shop/stripe-connect', { method: 'POST' });
-              notifyOk(r.message);
-              await onReload();
-            } catch (err) {
-              setErrorMsg((err as Error).message);
-            }
-          }}
-          className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer"
-        >
-          {shopData.shop.stripe_connected ? 'Cuenta Stripe conectada' : 'Conectar Stripe'}
-        </button>
-      </div>
-
-      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {shopData.plans.map((p) => {
-          const isCurrent = shopData.shop.plan_code === p.code;
-          return (
-            <div key={String(p.id)} className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex flex-col justify-between space-y-4">
-              <div>
-                <p className="font-display font-bold text-[#9A6B2F]">{String(p.name)}</p>
-                <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(Number(p.monthly_price_cents))}</p>
-                <p className="text-xs text-[#525866] mt-1">
-                  Hasta {String(p.max_branches)} sedes · {String(p.max_professionals)} peluqueros
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={isCurrent}
-                onClick={() => changePlan(String(p.code))}
-                className="w-full py-2 text-xs font-medium rounded-lg bg-[#121316] text-white disabled:opacity-40 cursor-pointer"
-              >
-                {isCurrent ? 'Plan actual' : 'Cambiar a este plan'}
-              </button>
-            </div>
-          );
-        })}
+        {onNavigateSection && (
+          <button
+            type="button"
+            onClick={() => onNavigateSection('shop_infra')}
+            className="px-4 py-2 border border-[#121316] text-[#121316] text-xs font-medium rounded-lg hover:bg-[#121316] hover:text-white cursor-pointer"
+          >
+            Configurar métodos de pago
+          </button>
+        )}
       </div>
 
       {/* Payment & Settlement History */}
@@ -2682,7 +2701,7 @@ export function ShopBossWorkspace({
         <div className="px-5 py-4 border-b border-[#E6E5E1] flex items-center justify-between">
           <div>
             <h3 className="font-display font-semibold text-[#121316]">Historial de Pagos y Liquidaciones</h3>
-            <p className="text-xs text-[#525866]">Detalle de cobros online, comisiones y abonos netos de tu barbería.</p>
+            <p className="text-xs text-[#525866]">Registro histórico de operaciones de tu barbería.</p>
           </div>
           <span className="text-xs font-mono-num text-[#525866]">{(shopData.payments || []).length} registros</span>
         </div>

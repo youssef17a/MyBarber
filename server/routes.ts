@@ -173,6 +173,44 @@ const INVITE_ROLE_LABELS: Record<'client' | 'barbershop_admin' | 'independent_pr
   independent_pro: 'Peluquero a domicilio',
 };
 
+const VALID_PAYMENT_METHODS = ['cash', 'card', 'bizum'] as const;
+type PaymentMethodCode = (typeof VALID_PAYMENT_METHODS)[number];
+
+function parseAcceptedMethods(jsonStr: unknown): PaymentMethodCode[] {
+  if (Array.isArray(jsonStr)) {
+    const filtered = jsonStr.filter((m): m is PaymentMethodCode =>
+      VALID_PAYMENT_METHODS.includes(String(m) as PaymentMethodCode)
+    );
+    return filtered.length ? Array.from(new Set(filtered)) : ['cash', 'card', 'bizum'];
+  }
+  if (typeof jsonStr === 'string' && jsonStr.trim()) {
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (Array.isArray(parsed)) {
+        const filtered = parsed.filter((m): m is PaymentMethodCode =>
+          VALID_PAYMENT_METHODS.includes(String(m) as PaymentMethodCode)
+        );
+        if (filtered.length) return Array.from(new Set(filtered));
+      }
+    } catch {
+      // Fallback to default
+    }
+  }
+  return ['cash', 'card', 'bizum'];
+}
+
+function normalizePaymentMethodsInput(val: unknown): PaymentMethodCode[] | null {
+  if (!Array.isArray(val)) return null;
+  const cleaned = Array.from(
+    new Set(
+      val
+        .map((x) => String(x).trim().toLowerCase())
+        .filter((x): x is PaymentMethodCode => VALID_PAYMENT_METHODS.includes(x as PaymentMethodCode))
+    )
+  );
+  return cleaned;
+}
+
 function escapeHtml(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -284,6 +322,122 @@ async function trySendInvitationEmail(params: {
   }
 }
 
+async function trySendApprovalStatusEmail(params: {
+  toEmail: string;
+  fullName: string;
+  role: string;
+  status: 'pending' | 'approved' | 'rejected' | 'approved_onboarding';
+  shopName?: string;
+  reason?: string;
+}): Promise<{ sent: boolean; error: string }> {
+  const cfg = db.prepare('SELECT * FROM smtp_settings WHERE id = 1').get() as
+    | {
+        host: string;
+        port: number;
+        username: string;
+        encrypted_password: string;
+        encryption: string;
+        from_address: string;
+        from_name: string;
+      }
+    | undefined;
+
+  if (!cfg || !cfg.host) {
+    return { sent: false, error: 'SMTP no configurado.' };
+  }
+  const pass = decryptSecret(cfg.encrypted_password);
+  if (cfg.username && cfg.encrypted_password && !pass) {
+    return { sent: false, error: 'La contraseña SMTP guardada no pudo descifrarse.' };
+  }
+
+  const runtimeCfg = getPlatformConfig();
+  const activeDomain = runtimeCfg.server_domain || SERVER_DOMAIN;
+  const baseUrl = resolveInviteBaseUrl();
+  const roleLabel =
+    params.role === 'barbershop_admin'
+      ? 'Barbería / Peluquería'
+      : params.role === 'independent_pro'
+      ? 'Peluquero a domicilio'
+      : 'Cuenta profesional';
+  const businessRef = params.shopName ? ` (${params.shopName})` : '';
+
+  let subject = `MYBARBER · Estado de tu solicitud`;
+  let heading = 'Solicitud recibida';
+  let bodyLines: string[] = [];
+
+  if (params.status === 'pending') {
+    subject = `Tu solicitud en MYBARBER está pendiente de aprobación`;
+    heading = 'Solicitud pendiente de aprobación';
+    bodyLines = [
+      `Hola ${params.fullName},`,
+      `Hemos recibido tu solicitud de alta como ${roleLabel}${businessRef} en MYBARBER (${activeDomain}).`,
+      `Tu cuenta se encuentra actualmente pendiente de revisión y aprobación por el administrador de la plataforma.`,
+      `Recibirás un correo electrónico de confirmación en cuanto tu acceso sea aprobado.`,
+    ];
+  } else if (params.status === 'approved') {
+    subject = `Acceso aprobado en MYBARBER`;
+    heading = '¡Acceso aprobado!';
+    bodyLines = [
+      `Hola ${params.fullName},`,
+      `El administrador de MYBARBER ha aprobado tu solicitud como ${roleLabel}${businessRef}.`,
+      `Ya puedes iniciar sesión con tu correo y tu código MFA en ${baseUrl} para configurar tus servicios y métodos de pago presenciales.`,
+    ];
+  } else if (params.status === 'approved_onboarding') {
+    subject = `Alta activada en MYBARBER`;
+    heading = 'Tu cuenta profesional ya está activa';
+    bodyLines = [
+      `Hola ${params.fullName},`,
+      `El administrador de MYBARBER te ha dado de alta como ${roleLabel}${businessRef} en ${activeDomain}.`,
+      `Ya puedes acceder a tu panel profesional en ${baseUrl} con tu correo electrónico y la contraseña facilitada.`,
+    ];
+  } else {
+    subject = `Actualización sobre tu solicitud en MYBARBER`;
+    heading = 'Solicitud no aprobada';
+    bodyLines = [
+      `Hola ${params.fullName},`,
+      `Tu solicitud como ${roleLabel}${businessRef} en MYBARBER no ha sido aprobada en este momento.`,
+      ...(params.reason ? [`Motivo indicado: ${params.reason}`] : []),
+    ];
+  }
+
+  const textBody = [...bodyLines, '', 'Equipo MYBARBER'].join('\n');
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #121316; background: #ffffff; border: 1px solid #E6E5E1; border-radius: 12px;">
+      <h2 style="margin: 0 0 12px; font-size: 20px; color: #121316;">${escapeHtml(heading)}</h2>
+      ${bodyLines
+        .map(
+          (line) =>
+            `<p style="margin: 0 0 10px; font-size: 14px; line-height: 1.5; color: #525866;">${escapeHtml(line)}</p>`
+        )
+        .join('')}
+      <p style="margin: 18px 0 0; font-size: 12px; color: #8A8F99;">MYBARBER · ${escapeHtml(activeDomain)}</p>
+    </div>
+  `.trim();
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.encryption === 'ssl' || cfg.port === 465,
+      requireTLS: cfg.encryption === 'tls',
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+      auth: cfg.username ? { user: cfg.username, pass } : undefined,
+    });
+    await transporter.sendMail({
+      from: `"${cfg.from_name || 'MYBARBER'}" <${cfg.from_address || cfg.username || `no-reply@${activeDomain}`}>`,
+      to: params.toEmail,
+      subject,
+      text: textBody,
+      html: htmlBody,
+    });
+    return { sent: true, error: '' };
+  } catch (err) {
+    return { sent: false, error: (err as Error).message || 'No se pudo enviar el correo SMTP.' };
+  }
+}
+
 function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -292,10 +446,22 @@ function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
     res.status(401).json({ error: 'Sesión requerida o token inválido.' });
     return;
   }
-  const user = db.prepare('SELECT id, is_active FROM users WHERE id = ?').get(session.uid) as
-    | { id: string; is_active: number }
+  const user = db.prepare('SELECT id, is_active, approval_status FROM users WHERE id = ?').get(session.uid) as
+    | { id: string; is_active: number; approval_status?: string }
     | undefined;
-  if (!user || !user.is_active) {
+  if (!user) {
+    res.status(403).json({ error: 'Cuenta desactivada.' });
+    return;
+  }
+  if (user.approval_status === 'pending') {
+    res.status(403).json({ error: 'Tu solicitud está pendiente de aprobación por el administrador.' });
+    return;
+  }
+  if (user.approval_status === 'rejected') {
+    res.status(403).json({ error: 'Tu solicitud ha sido rechazada por el administrador.' });
+    return;
+  }
+  if (!user.is_active) {
     res.status(403).json({ error: 'Cuenta desactivada.' });
     return;
   }
@@ -518,6 +684,13 @@ export function createApiRouter() {
       return;
     }
 
+    const cleanPhone = (phone || '').trim();
+    const isBusinessRole = targetRole === 'barbershop_admin' || targetRole === 'independent_pro';
+    if (isBusinessRole && cleanPhone.replace(/[^0-9]/g, '').length < 6) {
+      res.status(400).json({ error: 'El teléfono de contacto es obligatorio para barberías y peluqueros a domicilio.' });
+      return;
+    }
+
     const dup = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
     if (dup) {
       res.status(409).json({ error: 'Ya existe una cuenta con ese correo electrónico.' });
@@ -557,7 +730,7 @@ export function createApiRouter() {
       cleanEmail,
       hashPassword(password),
       fullName.trim(),
-      (phone || '').trim(),
+      cleanPhone,
       targetRole,
       (shopName || '').trim(),
       (city || 'Madrid').trim(),
@@ -580,7 +753,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/auth/register/verify-mfa', (req, res) => {
+  router.post('/auth/register/verify-mfa', async (req, res) => {
     if (!checkAuthRateLimit(`reg_mfa:${req.ip}`, 15, 10 * 60 * 1000)) {
       res.status(429).json({ error: 'Demasiados intentos de verificación. Espera unos minutos.' });
       return;
@@ -640,13 +813,29 @@ export function createApiRouter() {
     const userId = `usr_${crypto.randomUUID()}`;
     const now = new Date().toISOString();
     const { plain: recoveryPlain, hashes: recoveryHashes } = generateRecoveryCodes(8);
+    const requiresApproval = pending.role === 'barbershop_admin' || pending.role === 'independent_pro';
+    const approvalStatus = requiresApproval ? 'pending' : 'approved';
+    const isActiveVal = requiresApproval ? 0 : 1;
+    let createdShopName = '';
 
     try {
       db.exec('BEGIN IMMEDIATE');
       db.prepare(
-        `INSERT INTO users (id, email, password_hash, full_name, phone, role, default_city, gdpr_consent_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(userId, pending.email, pending.password_hash, pending.full_name, pending.phone || '', pending.role, pending.city || 'Madrid', now, now);
+        `INSERT INTO users (id, email, password_hash, full_name, phone, role, is_active, approval_status, default_city, gdpr_consent_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        userId,
+        pending.email,
+        pending.password_hash,
+        pending.full_name,
+        pending.phone || '',
+        pending.role,
+        isActiveVal,
+        approvalStatus,
+        pending.city || 'Madrid',
+        now,
+        now
+      );
 
       db.prepare(
         `INSERT INTO user_mfa (user_id, enabled, secret_encrypted, recovery_codes_json, verified_at, updated_at)
@@ -655,6 +844,7 @@ export function createApiRouter() {
 
       if (pending.role === 'barbershop_admin') {
         const sName = (pending.shop_name || `${pending.full_name} Barbería`).trim();
+        createdShopName = sName;
         const slug =
           sName
             .toLowerCase()
@@ -667,16 +857,17 @@ export function createApiRouter() {
         const shopId = `shop_${crypto.randomUUID()}`;
         const branchId = `br_${crypto.randomUUID()}`;
         db.prepare(
-          `INSERT INTO barbershops (id, owner_user_id, slug, name, description, phone, email, plan_code, subscription_status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 'free', 'active', ?)`
+          `INSERT INTO barbershops (id, owner_user_id, slug, name, description, phone, email, plan_code, subscription_status, accepted_payment_methods_json, approval_status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'free', 'active', '["cash","card","bizum"]', ?, ?)`
         ).run(
           shopId,
           userId,
           slug,
           sName,
-          'Barbería registrada en MYBARBER lista para recibir reservas online.',
+          'Barbería registrada en MYBARBER con pago presencial en el establecimiento.',
           pending.phone || '',
           pending.email,
+          approvalStatus,
           now
         );
         const hours = JSON.stringify({
@@ -700,8 +891,8 @@ export function createApiRouter() {
           '-' +
           crypto.randomBytes(2).toString('hex');
         db.prepare(
-          `INSERT INTO professionals (id, user_id, slug, display_name, bio, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, '["Español"]', 'home', 1, 0, 1, ?, ?)`
+          `INSERT INTO professionals (id, user_id, slug, display_name, bio, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, accepted_payment_methods_json, approval_status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, '["Español"]', 'home', 1, 0, 1, ?, '["cash","card","bizum"]', ?, ?)`
         ).run(
           proId,
           userId,
@@ -710,6 +901,7 @@ export function createApiRouter() {
           'Profesional independiente de peluquería y barbería a domicilio.',
           pending.specialties_json || '["Degradados","Barba"]',
           pending.city || 'Madrid',
+          approvalStatus,
           now
         );
         for (let d = 1; d <= 6; d++) {
@@ -730,12 +922,63 @@ export function createApiRouter() {
           `UPDATE platform_invitations SET status = 'accepted', accepted_at = ?, accepted_user_id = ? WHERE email = ? AND status = 'pending'`
         ).run(now, userId, pending.email);
       }
-      notifyUser(userId, 'welcome', 'Bienvenido a MYBARBER', `Tu cuenta ha sido activada con verificación MFA en ${SERVER_DOMAIN}.`);
-      logAudit(userId, 'register_mfa', 'user', userId, null, { role: pending.role, invited: Boolean(pending.invite_token) });
+
+      if (requiresApproval) {
+        notifyUser(
+          userId,
+          'approval_pending',
+          'Solicitud pendiente de aprobación',
+          'Hemos recibido tu registro. El administrador revisará tu solicitud y recibirás un correo cuando sea aprobada.'
+        );
+        const admins = db.prepare(`SELECT id FROM users WHERE role = 'superadmin'`).all() as Array<{ id: string }>;
+        for (const adm of admins) {
+          notifyUser(
+            adm.id,
+            'new_approval_request',
+            `Nueva solicitud: ${createdShopName || pending.full_name}`,
+            `${pending.full_name} (${pending.role === 'barbershop_admin' ? 'Barbería' : 'Peluquero a domicilio'}) · Tel: ${pending.phone}`
+          );
+        }
+        logAudit(userId, 'register_pending_approval', 'user', userId, null, {
+          role: pending.role,
+          phone: pending.phone,
+          invited: Boolean(pending.invite_token),
+        });
+      } else {
+        notifyUser(userId, 'welcome', 'Bienvenido a MYBARBER', `Tu cuenta ha sido activada con verificación MFA en ${SERVER_DOMAIN}.`);
+        logAudit(userId, 'register_mfa', 'user', userId, null, { role: pending.role, invited: Boolean(pending.invite_token) });
+      }
       db.exec('COMMIT');
     } catch {
       db.exec('ROLLBACK');
       res.status(500).json({ error: 'No se pudo completar el registro con MFA.' });
+      return;
+    }
+
+    if (requiresApproval) {
+      const mailResult = await trySendApprovalStatusEmail({
+        toEmail: pending.email,
+        fullName: pending.full_name,
+        role: pending.role,
+        status: 'pending',
+        shopName: createdShopName || undefined,
+      });
+      res.status(201).json({
+        pendingApproval: true,
+        emailSent: mailResult.sent,
+        emailError: mailResult.error,
+        user: {
+          id: userId,
+          email: pending.email,
+          fullName: pending.full_name,
+          phone: pending.phone,
+          role: pending.role,
+          loyaltyPoints: 0,
+          mfaEnabled: true,
+          approvalStatus: 'pending',
+        },
+        recoveryCodes: recoveryPlain,
+      });
       return;
     }
 
@@ -746,9 +989,11 @@ export function createApiRouter() {
         id: userId,
         email: pending.email,
         fullName: pending.full_name,
+        phone: pending.phone,
         role: pending.role,
         loyaltyPoints: 0,
         mfaEnabled: true,
+        approvalStatus: 'approved',
       },
       recoveryCodes: recoveryPlain,
     });
@@ -768,10 +1013,10 @@ export function createApiRouter() {
     }
 
     const user = db
-      .prepare('SELECT id, email, is_active FROM users WHERE email = ?')
-      .get(cleanEmail) as { id: string; email: string; is_active: number } | undefined;
+      .prepare('SELECT id, email, is_active, approval_status FROM users WHERE email = ?')
+      .get(cleanEmail) as { id: string; email: string; is_active: number; approval_status?: string } | undefined;
 
-    if (!user || !user.is_active) {
+    if (!user || user.approval_status === 'pending' || user.approval_status === 'rejected' || !user.is_active) {
       res.status(401).json({ error: 'No se pudo verificar la cuenta o el código MFA.' });
       return;
     }
@@ -845,7 +1090,7 @@ export function createApiRouter() {
     }
     const cleanEmail = email.trim().toLowerCase();
     let user = db
-      .prepare(`SELECT id, email, password_hash, full_name, role, is_active, loyalty_points, avatar_url FROM users WHERE email = ?`)
+      .prepare(`SELECT id, email, password_hash, full_name, role, is_active, approval_status, loyalty_points, avatar_url FROM users WHERE email = ?`)
       .get(cleanEmail) as
       | {
           id: string;
@@ -854,6 +1099,7 @@ export function createApiRouter() {
           full_name: string;
           role: string;
           is_active: number;
+          approval_status?: string;
           loyalty_points: number;
           avatar_url: string | null;
         }
@@ -879,6 +1125,7 @@ export function createApiRouter() {
           full_name: 'Superadministrador',
           role: 'superadmin',
           is_active: 1,
+          approval_status: 'approved',
           loyalty_points: 0,
           avatar_url: null,
         };
@@ -892,6 +1139,16 @@ export function createApiRouter() {
 
     if (!user || !passwordOk) {
       res.status(401).json({ error: 'Credenciales incorrectas.' });
+      return;
+    }
+    if (user.approval_status === 'pending') {
+      res.status(403).json({
+        error: 'Tu solicitud está pendiente de aprobación por el administrador. Recibirás un correo en cuanto se active tu acceso.',
+      });
+      return;
+    }
+    if (user.approval_status === 'rejected') {
+      res.status(403).json({ error: 'Tu solicitud ha sido rechazada por el administrador.' });
       return;
     }
     if (!user.is_active) {
@@ -949,7 +1206,7 @@ export function createApiRouter() {
     }
 
     const user = db
-      .prepare(`SELECT id, email, full_name, role, is_active, loyalty_points, avatar_url FROM users WHERE id = ?`)
+      .prepare(`SELECT id, email, full_name, role, is_active, approval_status, loyalty_points, avatar_url FROM users WHERE id = ?`)
       .get(verified.uid) as
       | {
           id: string;
@@ -957,11 +1214,24 @@ export function createApiRouter() {
           full_name: string;
           role: string;
           is_active: number;
+          approval_status?: string;
           loyalty_points: number;
           avatar_url: string | null;
         }
       | undefined;
-    if (!user || !user.is_active) {
+    if (!user) {
+      res.status(403).json({ error: 'Cuenta suspendida o inexistente.' });
+      return;
+    }
+    if (user.approval_status === 'pending') {
+      res.status(403).json({ error: 'Tu solicitud está pendiente de aprobación por el administrador.' });
+      return;
+    }
+    if (user.approval_status === 'rejected') {
+      res.status(403).json({ error: 'Tu solicitud ha sido rechazada por el administrador.' });
+      return;
+    }
+    if (!user.is_active) {
       res.status(403).json({ error: 'Cuenta suspendida o inexistente.' });
       return;
     }
@@ -1249,8 +1519,9 @@ export function createApiRouter() {
       .prepare(
         `SELECT b.*, br.id as primary_branch_id, br.city, br.postal_code, br.address_line, br.latitude, br.longitude
          FROM barbershops b
+         JOIN users bu ON bu.id = b.owner_user_id AND bu.is_active = 1 AND COALESCE(bu.approval_status, 'approved') = 'approved'
          LEFT JOIN branches br ON br.barbershop_id = b.id AND br.is_primary = 1
-         WHERE b.status = 'active'`
+         WHERE b.status = 'active' AND COALESCE(b.approval_status, 'approved') = 'approved'`
       )
       .all() as Array<Record<string, unknown>>;
 
@@ -1258,10 +1529,11 @@ export function createApiRouter() {
       .prepare(
         `SELECT p.*, e.barbershop_id, e.branch_id, bs.name as barbershop_name, bs.slug as barbershop_slug
          FROM professionals p
-         JOIN users u ON u.id = p.user_id AND u.is_active = 1
+         JOIN users u ON u.id = p.user_id AND u.is_active = 1 AND COALESCE(u.approval_status, 'approved') = 'approved'
          LEFT JOIN employees e ON e.professional_id = p.id AND e.status = 'active'
          LEFT JOIN barbershops bs ON bs.id = e.barbershop_id
-         WHERE bs.id IS NULL OR bs.status = 'active'
+         WHERE COALESCE(p.approval_status, 'approved') = 'approved'
+           AND (bs.id IS NULL OR (bs.status = 'active' AND COALESCE(bs.approval_status, 'approved') = 'approved'))
          GROUP BY p.id`
       )
       .all() as Array<Record<string, unknown>>;
@@ -1283,11 +1555,13 @@ export function createApiRouter() {
         ).c;
         return {
           ...s,
+          accepted_payment_methods: parseAcceptedMethods(s.accepted_payment_methods_json),
           min_price_cents: minCents,
           branch_count: branchCount,
           pro_count: proCount,
           services: shopSvcs,
         } as Record<string, unknown> & {
+          accepted_payment_methods: PaymentMethodCode[];
           min_price_cents: number;
           branch_count: number;
           pro_count: number;
@@ -1340,6 +1614,7 @@ export function createApiRouter() {
           specialties: specs,
           badges,
           coverage_zones: zones,
+          accepted_payment_methods: parseAcceptedMethods(p.accepted_payment_methods_json),
           min_price_cents: minCents,
           services: proSvcs,
           next_slot_label: nextSlotLabel,
@@ -1348,6 +1623,7 @@ export function createApiRouter() {
           specialties: string[];
           badges: string[];
           coverage_zones: string[];
+          accepted_payment_methods: PaymentMethodCode[];
           min_price_cents: number;
           services: Record<string, unknown>[];
           next_slot_label: string | null;
@@ -1382,13 +1658,21 @@ export function createApiRouter() {
   });
 
   router.get('/barbershops/:slug', (req, res) => {
-    const shop = db.prepare(`SELECT * FROM barbershops WHERE slug = ? AND status = 'active'`).get(req.params.slug) as
-      | Record<string, unknown>
-      | undefined;
+    const shop = db
+      .prepare(
+        `SELECT b.* FROM barbershops b
+         JOIN users bu ON bu.id = b.owner_user_id AND bu.is_active = 1 AND COALESCE(bu.approval_status, 'approved') = 'approved'
+         WHERE b.slug = ? AND b.status = 'active' AND COALESCE(b.approval_status, 'approved') = 'approved'`
+      )
+      .get(req.params.slug) as Record<string, unknown> | undefined;
     if (!shop) {
       res.status(404).json({ error: 'Barbería no encontrada.' });
       return;
     }
+    const shopWithMethods = {
+      ...shop,
+      accepted_payment_methods: parseAcceptedMethods(shop.accepted_payment_methods_json),
+    };
     const branches = db.prepare(`SELECT * FROM branches WHERE barbershop_id = ? AND is_active = 1`).all(String(shop.id));
     const seats = db.prepare(`SELECT * FROM seats WHERE barbershop_id = ? AND status = 'active'`).all(String(shop.id));
     const services = db.prepare(`SELECT * FROM services WHERE barbershop_id = ? AND is_active = 1`).all(String(shop.id));
@@ -1425,24 +1709,32 @@ export function createApiRouter() {
       .prepare(`SELECT * FROM promotions WHERE barbershop_id = ? AND is_active = 1`)
       .all(String(shop.id));
 
-    res.json({ shop, branches, seats, services, team, gallery, reviews, promotions });
+    res.json({ shop: shopWithMethods, branches, seats, services, team, gallery, reviews, promotions });
   });
 
   router.get('/professionals/:slug', (req, res) => {
-    const pro = db.prepare(`SELECT * FROM professionals WHERE slug = ?`).get(req.params.slug) as
-      | Record<string, unknown>
-      | undefined;
+    const pro = db
+      .prepare(
+        `SELECT p.* FROM professionals p
+         JOIN users u ON u.id = p.user_id AND u.is_active = 1 AND COALESCE(u.approval_status, 'approved') = 'approved'
+         WHERE p.slug = ? AND COALESCE(p.approval_status, 'approved') = 'approved'`
+      )
+      .get(req.params.slug) as Record<string, unknown> | undefined;
     if (!pro) {
       res.status(404).json({ error: 'Profesional no encontrado.' });
       return;
     }
+    const proWithMethods = {
+      ...pro,
+      accepted_payment_methods: parseAcceptedMethods(pro.accepted_payment_methods_json),
+    };
     const affiliations = db
       .prepare(
-        `SELECT b.id as barbershop_id, b.slug, b.name, br.id as branch_id, br.name as branch_name, br.city, br.address_line, e.role_title
+        `SELECT b.id as barbershop_id, b.slug, b.name, b.accepted_payment_methods_json, br.id as branch_id, br.name as branch_name, br.city, br.address_line, e.role_title
          FROM employees e
          JOIN barbershops b ON b.id = e.barbershop_id
          JOIN branches br ON br.id = e.branch_id
-         WHERE e.professional_id = ? AND e.status = 'active' AND b.status = 'active'`
+         WHERE e.professional_id = ? AND e.status = 'active' AND b.status = 'active' AND COALESCE(b.approval_status, 'approved') = 'approved'`
       )
       .all(String(pro.id));
     const shopIds = affiliations.map((a) => String((a as Record<string, unknown>).barbershop_id));
@@ -1477,7 +1769,7 @@ export function createApiRouter() {
       .prepare(`SELECT * FROM promotions WHERE professional_id = ? AND is_active = 1`)
       .all(String(pro.id));
 
-    res.json({ pro, affiliations, services, portfolio, reviews, schedules, promotions });
+    res.json({ pro: proWithMethods, affiliations, services, portfolio, reviews, schedules, promotions });
   });
 
   // ---------------- PORTFOLIO & MULTIMEDIA (WITH MAGIC-BYTE MIME CHECK) ----------------
@@ -1717,6 +2009,7 @@ export function createApiRouter() {
       startIso,
       homeAddress,
       paymentMode,
+      paymentMethod,
       couponCode,
       clientNotes,
       source,
@@ -1729,6 +2022,7 @@ export function createApiRouter() {
       startIso?: string;
       homeAddress?: string;
       paymentMode?: string;
+      paymentMethod?: string;
       couponCode?: string;
       clientNotes?: string;
       source?: string;
@@ -1738,11 +2032,25 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Faltan datos obligatorios para completar la reserva.' });
       return;
     }
-    const proExists = db
-      .prepare('SELECT p.id FROM professionals p JOIN users u ON u.id = p.user_id WHERE p.id = ? AND u.is_active = 1')
-      .get(professionalId);
-    if (!proExists) {
-      res.status(404).json({ error: 'Profesional no encontrado o inactivo.' });
+    if (paymentMode && ['online_full', 'deposit', 'home_prepaid'].includes(paymentMode)) {
+      res.status(400).json({
+        error: 'Los pagos con tarjeta online están deshabilitados actualmente. Solo se permite pago presencial en el establecimiento o al finalizar el servicio.',
+      });
+      return;
+    }
+
+    const proRow = db
+      .prepare(
+        `SELECT p.id, p.accepted_payment_methods_json
+         FROM professionals p
+         JOIN users u ON u.id = p.user_id
+         WHERE p.id = ? AND u.is_active = 1
+           AND COALESCE(u.approval_status, 'approved') = 'approved'
+           AND COALESCE(p.approval_status, 'approved') = 'approved'`
+      )
+      .get(professionalId) as { id: string; accepted_payment_methods_json?: string } | undefined;
+    if (!proRow) {
+      res.status(404).json({ error: 'Profesional no encontrado, inactivo o pendiente de aprobación.' });
       return;
     }
 
@@ -1760,16 +2068,22 @@ export function createApiRouter() {
 
     let resolvedShopId = targetModality === 'shop' ? barbershopId || null : null;
     let resolvedBranchId = targetModality === 'shop' ? branchId || null : null;
+    let shopAcceptedJson: unknown = null;
 
     if (targetModality === 'shop') {
       if (resolvedShopId) {
         const shopRow = db
-          .prepare("SELECT id FROM barbershops WHERE id = ? AND status = 'active'")
-          .get(resolvedShopId);
+          .prepare(
+            `SELECT id, accepted_payment_methods_json
+             FROM barbershops
+             WHERE id = ? AND status = 'active' AND COALESCE(approval_status, 'approved') = 'approved'`
+          )
+          .get(resolvedShopId) as { id: string; accepted_payment_methods_json?: string } | undefined;
         if (!shopRow) {
           res.status(404).json({ error: 'Barbería no disponible actualmente.' });
           return;
         }
+        shopAcceptedJson = shopRow.accepted_payment_methods_json;
       }
       if (resolvedBranchId) {
         const brRow = db
@@ -1795,7 +2109,13 @@ export function createApiRouter() {
           | undefined;
         if (emp?.branch_id) {
           resolvedBranchId = emp.branch_id;
-          if (!resolvedShopId && emp.barbershop_id) resolvedShopId = emp.barbershop_id;
+          if (!resolvedShopId && emp.barbershop_id) {
+            resolvedShopId = emp.barbershop_id;
+            const linkedShop = db
+              .prepare("SELECT accepted_payment_methods_json FROM barbershops WHERE id = ? AND status = 'active'")
+              .get(resolvedShopId) as { accepted_payment_methods_json?: string } | undefined;
+            shopAcceptedJson = linkedShop?.accepted_payment_methods_json ?? null;
+          }
         } else if (resolvedShopId) {
           const primaryBr = db
             .prepare('SELECT id FROM branches WHERE barbershop_id = ? AND is_active = 1 ORDER BY is_primary DESC LIMIT 1')
@@ -1804,6 +2124,17 @@ export function createApiRouter() {
         }
       }
     }
+
+    const acceptedMethods =
+      targetModality === 'shop' && resolvedShopId && shopAcceptedJson
+        ? parseAcceptedMethods(shopAcceptedJson)
+        : parseAcceptedMethods(proRow.accepted_payment_methods_json);
+    const chosenMethod = (paymentMethod || '').trim().toLowerCase() as PaymentMethodCode;
+    if (paymentMethod && !acceptedMethods.includes(chosenMethod)) {
+      res.status(400).json({ error: 'El método de pago presencial elegido no está habilitado por este negocio.' });
+      return;
+    }
+    const finalPaymentMethod: PaymentMethodCode = paymentMethod ? chosenMethod : acceptedMethods[0];
 
     if (targetModality === 'home') {
       if (!homeAddress || homeAddress.trim().length < 5) {
@@ -1968,10 +2299,9 @@ export function createApiRouter() {
         }
       }
       const sellerNetCents = totalCents - platformFeeCents;
-      const mode = paymentMode || (targetModality === 'home' ? 'home_prepaid' : 'online_full');
-      const isOnlinePay = mode === 'online_full' || mode === 'deposit' || mode === 'home_prepaid';
-      const initialStatus = isOnlinePay ? 'confirmed' : 'confirmed';
-      const payStatus = mode === 'in_shop' ? 'unpaid' : mode === 'deposit' ? 'deposit_paid' : 'paid';
+      const mode = 'in_shop';
+      const initialStatus = 'confirmed';
+      const payStatus = 'unpaid';
 
       const id = `bkg_${crypto.randomUUID()}`;
       const code = `MB-${crypto.randomInt(100000, 999999)}`;
@@ -1982,8 +2312,8 @@ export function createApiRouter() {
           id, booking_code, client_user_id, barbershop_id, branch_id, professional_id, seat_id, service_id,
           modality, source, status, starts_at, ends_at, home_address, distance_km, estimated_travel_minutes,
           service_price_cents, travel_fee_cents, discount_cents, total_cents,
-          commission_percent, platform_fee_cents, seller_net_cents, payment_mode, payment_status, coupon_code, client_notes, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          commission_percent, platform_fee_cents, seller_net_cents, payment_mode, payment_method, payment_status, coupon_code, client_notes, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         id,
         code,
@@ -2009,29 +2339,12 @@ export function createApiRouter() {
         platformFeeCents,
         sellerNetCents,
         mode,
+        finalPaymentMethod,
         payStatus,
         appliedCoupon,
         clientNotes || null,
         now
       );
-
-      if (isOnlinePay) {
-        const payAmount = mode === 'deposit' ? Math.round(totalCents * 0.25) : totalCents;
-        db.prepare(
-          `INSERT INTO payments (id, booking_id, barbershop_id, type, idempotency_key, provider, provider_intent_id, amount_cents, platform_fee_cents, seller_net_cents, status, created_at)
-           VALUES (?, ?, ?, 'booking', ?, 'stripe', ?, ?, ?, ?, 'succeeded', ?)`
-        ).run(
-          `pay_${crypto.randomUUID()}`,
-          id,
-          resolvedShopId,
-          `idem_${id}`,
-          `pi_mb_${crypto.randomBytes(6).toString('hex')}`,
-          payAmount,
-          platformFeeCents,
-          sellerNetCents,
-          now
-        );
-      }
 
       const proUser = db.prepare('SELECT user_id, display_name FROM professionals WHERE id = ?').get(professionalId) as
         | { user_id: string; display_name: string }
@@ -2072,6 +2385,8 @@ export function createApiRouter() {
           endsAt: matchedSlot.endIso,
           seatName: matchedSlot.seatName,
           totalCents,
+          paymentMode: mode,
+          paymentMethod: finalPaymentMethod,
           paymentStatus: payStatus,
           bonusFeeCreditAppliedCents: appliedBonusFeeCreditCents,
         },
@@ -2465,7 +2780,18 @@ export function createApiRouter() {
       )
       .get(proId);
 
-    res.json({ pro, services, schedules, blocks, portfolio, reviews, earnings });
+    res.json({
+      pro: {
+        ...pro,
+        accepted_payment_methods: parseAcceptedMethods(pro.accepted_payment_methods_json),
+      },
+      services,
+      schedules,
+      blocks,
+      portfolio,
+      reviews,
+      earnings,
+    });
   });
 
   router.patch('/pro/profile', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
@@ -2487,7 +2813,18 @@ export function createApiRouter() {
       travelFeeCents,
       minAdvanceMinutes,
       coverageZones,
+      acceptedPaymentMethods,
     } = req.body as Record<string, unknown>;
+
+    let nextAcceptedMethodsJson: string | null = null;
+    if (acceptedPaymentMethods !== undefined) {
+      const normalized = normalizePaymentMethodsInput(acceptedPaymentMethods);
+      if (!normalized || normalized.length === 0) {
+        res.status(400).json({ error: 'Selecciona al menos un método de pago presencial (Efectivo, Tarjeta o Bizum).' });
+        return;
+      }
+      nextAcceptedMethodsJson = JSON.stringify(normalized);
+    }
 
     const specJson = Array.isArray(specialties)
       ? JSON.stringify(specialties)
@@ -2512,7 +2849,8 @@ export function createApiRouter() {
         max_radius_km = COALESCE(?, max_radius_km),
         travel_fee_cents = COALESCE(?, travel_fee_cents),
         min_advance_minutes = COALESCE(?, min_advance_minutes),
-        coverage_zones_json = COALESCE(?, coverage_zones_json)
+        coverage_zones_json = COALESCE(?, coverage_zones_json),
+        accepted_payment_methods_json = COALESCE(?, accepted_payment_methods_json)
        WHERE id = ?`
     ).run(
       displayName ? String(displayName).trim() : null,
@@ -2525,6 +2863,7 @@ export function createApiRouter() {
       typeof travelFeeCents === 'number' && Number.isFinite(travelFeeCents) ? Math.max(0, Math.round(travelFeeCents)) : null,
       typeof minAdvanceMinutes === 'number' && Number.isFinite(minAdvanceMinutes) ? Math.max(15, Math.round(minAdvanceMinutes)) : null,
       zonesJson,
+      nextAcceptedMethodsJson,
       pro.id
     );
     res.json({ ok: true });
@@ -2861,7 +3200,10 @@ export function createApiRouter() {
       .all(shopId);
 
     res.json({
-      shop,
+      shop: {
+        ...shop,
+        accepted_payment_methods: parseAcceptedMethods(shop.accepted_payment_methods_json),
+      },
       branches,
       seats,
       services,
@@ -2886,16 +3228,26 @@ export function createApiRouter() {
       res.status(404).json({ error: 'Barbería no encontrada.' });
       return;
     }
-    const { name, description, phone, email, instagram } = req.body as {
+    const { name, description, phone, email, instagram, acceptedPaymentMethods } = req.body as {
       name?: string;
       description?: string;
       phone?: string;
       email?: string;
       instagram?: string;
+      acceptedPaymentMethods?: unknown;
     };
     if (name !== undefined && !name.trim()) {
       res.status(400).json({ error: 'El nombre de la barbería no puede estar vacío.' });
       return;
+    }
+    let nextAcceptedMethodsJson: string | null = null;
+    if (acceptedPaymentMethods !== undefined) {
+      const normalized = normalizePaymentMethodsInput(acceptedPaymentMethods);
+      if (!normalized || normalized.length === 0) {
+        res.status(400).json({ error: 'Selecciona al menos un método de pago presencial (Efectivo, Tarjeta o Bizum).' });
+        return;
+      }
+      nextAcceptedMethodsJson = JSON.stringify(normalized);
     }
     db.prepare(
       `UPDATE barbershops SET
@@ -2903,7 +3255,8 @@ export function createApiRouter() {
         description = COALESCE(?, description),
         phone = COALESCE(?, phone),
         email = COALESCE(?, email),
-        instagram = COALESCE(?, instagram)
+        instagram = COALESCE(?, instagram),
+        accepted_payment_methods_json = COALESCE(?, accepted_payment_methods_json)
        WHERE id = ?`
     ).run(
       name ? name.trim() : null,
@@ -2911,6 +3264,7 @@ export function createApiRouter() {
       phone !== undefined ? phone.trim() : null,
       email !== undefined ? email.trim() : null,
       instagram !== undefined ? instagram.trim() : null,
+      nextAcceptedMethodsJson,
       shop.id
     );
     logAudit(req.session!.uid, 'update_shop_profile', 'barbershop', shop.id);
@@ -2959,19 +3313,11 @@ export function createApiRouter() {
   );
 
   router.post('/shop/branches', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
-    const shop = db.prepare('SELECT id, plan_code FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
-      | { id: string; plan_code: string }
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
       | undefined;
     if (!shop) {
       res.status(404).json({ error: 'Barbería no encontrada.' });
-      return;
-    }
-    const plan = db.prepare('SELECT max_branches FROM subscription_plans WHERE code = ?').get(shop.plan_code) as
-      | { max_branches: number }
-      | undefined;
-    const count = (db.prepare('SELECT COUNT(*) as c FROM branches WHERE barbershop_id = ?').get(shop.id) as { c: number }).c;
-    if (plan && count >= plan.max_branches) {
-      res.status(403).json({ error: `Tu plan ${shop.plan_code.toUpperCase()} permite máximo ${plan.max_branches} sucursal(es). Actualiza de plan.` });
       return;
     }
     const { name, addressLine, city, postalCode, phone } = req.body as {
@@ -3176,23 +3522,11 @@ export function createApiRouter() {
   });
 
   router.post('/shop/employees', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
-    const shop = db.prepare('SELECT id, plan_code FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
-      | { id: string; plan_code: string }
+    const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
+      | { id: string }
       | undefined;
     if (!shop) {
       res.status(404).json({ error: 'Barbería no encontrada.' });
-      return;
-    }
-    const plan = db.prepare('SELECT max_professionals FROM subscription_plans WHERE code = ?').get(shop.plan_code) as
-      | { max_professionals: number }
-      | undefined;
-    const empCount = (
-      db.prepare("SELECT COUNT(*) as c FROM employees WHERE barbershop_id = ? AND status = 'active'").get(shop.id) as { c: number }
-    ).c;
-    if (plan && empCount >= plan.max_professionals) {
-      res.status(403).json({
-        error: `Tu plan ${shop.plan_code.toUpperCase()} permite máximo ${plan.max_professionals} peluquero(s). Actualiza tu plan en Suscripción.`,
-      });
       return;
     }
 
@@ -3865,66 +4199,35 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/shop/subscription/change', requireAuth, requireRoles('barbershop_admin'), async (req: AuthRequest, res) => {
-    const shop = db.prepare('SELECT id, name FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
-      | { id: string; name: string }
-      | undefined;
-    if (!shop) {
-      res.status(404).json({ error: 'Barbería no encontrada.' });
-      return;
-    }
-    const { planCode } = req.body as { planCode?: string };
-    const plan = db.prepare('SELECT * FROM subscription_plans WHERE code = ?').get(planCode || '') as
-      | { code: string; monthly_price_cents: number; name: string }
-      | undefined;
-    if (!plan) {
-      res.status(400).json({ error: 'Plan no válido.' });
-      return;
-    }
-    db.prepare(`UPDATE barbershops SET plan_code = ?, subscription_status = 'active' WHERE id = ?`).run(plan.code, shop.id);
-    if (plan.monthly_price_cents > 0) {
-      db.prepare(
-        `INSERT INTO payments (id, barbershop_id, type, idempotency_key, provider, provider_intent_id, amount_cents, platform_fee_cents, seller_net_cents, status, created_at)
-         VALUES (?, ?, 'subscription', ?, 'stripe', ?, ?, ?, 0, 'succeeded', ?)`
-      ).run(
-        `pay_${crypto.randomUUID()}`,
-        shop.id,
-        `sub_${shop.id}_${Date.now()}`,
-        `in_mb_${crypto.randomBytes(6).toString('hex')}`,
-        plan.monthly_price_cents,
-        plan.monthly_price_cents,
-        new Date().toISOString()
-      );
-    }
-    logAudit(req.session!.uid, 'subscription_change', 'barbershop', shop.id, null, { planCode: plan.code });
-    res.json({ ok: true, planCode: plan.code });
+  router.post('/shop/subscription/change', requireAuth, requireRoles('barbershop_admin'), (_req: AuthRequest, res) => {
+    res.status(410).json({ error: 'El apartado de planes de suscripción está deshabilitado actualmente.' });
   });
 
-  router.post('/shop/stripe-connect', requireAuth, requireRoles('barbershop_admin', 'independent_pro'), async (req: AuthRequest, res) => {
-    const stripe = getStripeClient();
-    const uid = req.session!.uid;
-    if (req.session!.role === 'barbershop_admin') {
-      db.prepare('UPDATE barbershops SET stripe_connected = 1 WHERE owner_user_id = ?').run(uid);
-    } else {
-      db.prepare('UPDATE professionals SET stripe_connected = 1 WHERE user_id = ?').run(uid);
-    }
-    res.json({
-      ok: true,
-      stripeMode: stripe ? 'live_api' : 'sandbox_ready',
-      message: stripe
-        ? 'Cuenta conectada mediante Stripe Connect.'
-        : 'Cuenta marcada como lista. Añade STRIPE_SECRET_KEY en el servidor para onboarding real de Stripe Express.',
-    });
+  router.post('/shop/stripe-connect', requireAuth, requireRoles('barbershop_admin', 'independent_pro'), (_req: AuthRequest, res) => {
+    res.status(410).json({ error: 'Los pagos online con tarjeta y Stripe están deshabilitados actualmente. Los cobros se realizan en el establecimiento.' });
   });
 
   // ---------------- SUPERADMIN GLOBAL PANEL ----------------
   router.get('/superadmin/overview', requireAuth, requireRoles('superadmin'), (_req, res) => {
     const users = db
       .prepare(
-        `SELECT u.id, u.email, u.full_name, u.role, u.is_active, u.loyalty_points, u.created_at,
+        `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.is_active, COALESCE(u.approval_status, 'approved') as approval_status, u.loyalty_points, u.created_at,
                 COALESCE(m.enabled, 0) as mfa_enabled
          FROM users u
          LEFT JOIN user_mfa m ON m.user_id = u.id
+         ORDER BY u.created_at DESC`
+      )
+      .all();
+    const pendingApprovals = db
+      .prepare(
+        `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.default_city, u.created_at,
+                b.id as shop_id, b.name as shop_name, br.address_line as branch_address,
+                p.id as pro_id
+         FROM users u
+         LEFT JOIN barbershops b ON b.owner_user_id = u.id
+         LEFT JOIN branches br ON br.barbershop_id = b.id AND br.is_primary = 1
+         LEFT JOIN professionals p ON p.user_id = u.id
+         WHERE COALESCE(u.approval_status, 'approved') = 'pending'
          ORDER BY u.created_at DESC`
       )
       .all();
@@ -4092,6 +4395,7 @@ export function createApiRouter() {
       finance,
       bookingKpis,
       users,
+      pendingApprovals,
       barbershops,
       professionals,
       plans,
@@ -4420,141 +4724,273 @@ export function createApiRouter() {
     res.json({ ok: true });
   });
 
-  router.post('/superadmin/plans', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
-    const { code, name, tagline, monthlyPriceCents, vatRate, maxBranches, maxProfessionals, storageQuotaMb } = req.body as {
-      code?: string;
-      name?: string;
-      tagline?: string;
-      monthlyPriceCents?: number;
-      vatRate?: number;
-      maxBranches?: number;
-      maxProfessionals?: number;
-      storageQuotaMb?: number;
+  router.post('/superadmin/plans', requireAuth, requireRoles('superadmin'), (_req: AuthRequest, res) => {
+    res.status(410).json({ error: 'El apartado de planes está deshabilitado actualmente.' });
+  });
+
+  router.patch('/superadmin/plans/:id', requireAuth, requireRoles('superadmin'), (_req: AuthRequest, res) => {
+    res.status(410).json({ error: 'El apartado de planes está deshabilitado actualmente.' });
+  });
+
+  router.patch('/superadmin/barbershops/:id/plan', requireAuth, requireRoles('superadmin'), (_req: AuthRequest, res) => {
+    res.status(410).json({ error: 'El apartado de planes está deshabilitado actualmente.' });
+  });
+
+  router.post('/superadmin/onboarding', requireAuth, requireRoles('superadmin'), async (req: AuthRequest, res) => {
+    const {
+      accountType,
+      fullName,
+      email,
+      password,
+      phone,
+      city,
+      shopName,
+      addressLine,
+      postalCode,
+      acceptedPaymentMethods,
+    } = req.body as {
+      accountType?: string;
+      fullName?: string;
+      email?: string;
+      password?: string;
+      phone?: string;
+      city?: string;
+      shopName?: string;
+      addressLine?: string;
+      postalCode?: string;
+      acceptedPaymentMethods?: unknown;
     };
-    const cleanCode = (code || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '');
-    if (!cleanCode || !name?.trim()) {
-      res.status(400).json({ error: 'Código y nombre del plan son obligatorios.' });
+
+    if (accountType !== 'barbershop_admin' && accountType !== 'independent_pro') {
+      res.status(400).json({ error: 'Tipo de alta inválido: elige barbería o peluquero a domicilio.' });
       return;
     }
-    const dup = db.prepare('SELECT id FROM subscription_plans WHERE code = ?').get(cleanCode);
+    const cleanEmail = (email || '').trim().toLowerCase();
+    const cleanName = (fullName || '').trim();
+    const cleanPhone = (phone || '').trim();
+    const cleanCity = (city || 'Madrid').trim();
+
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || !cleanName || !password || password.length < 6) {
+      res.status(400).json({ error: 'Completa nombre, email válido y contraseña (mínimo 6 caracteres).' });
+      return;
+    }
+    if (cleanPhone.replace(/[^0-9]/g, '').length < 6) {
+      res.status(400).json({ error: 'El teléfono de contacto es obligatorio.' });
+      return;
+    }
+    if (accountType === 'barbershop_admin' && (!shopName?.trim() || !addressLine?.trim())) {
+      res.status(400).json({ error: 'Para dar de alta una barbería indica el nombre del local y su dirección.' });
+      return;
+    }
+
+    const dup = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
     if (dup) {
-      res.status(409).json({ error: 'Ya existe un plan con ese código.' });
+      res.status(409).json({ error: 'Ya existe una cuenta registrada con ese correo electrónico.' });
       return;
     }
-    const id = `plan_${crypto.randomUUID()}`;
-    const price = Math.max(0, Math.round(Number(monthlyPriceCents || 0)));
-    const vat = Math.min(50, Math.max(0, Number(vatRate ?? 21)));
-    const branches = Math.max(1, Math.round(Number(maxBranches || 1)));
-    const pros = Math.max(1, Math.round(Number(maxProfessionals || 5)));
-    const quota = Math.max(100, Math.round(Number(storageQuotaMb || 2048)));
 
-    db.prepare(
-      `INSERT INTO subscription_plans (id, code, name, tagline, monthly_price_cents, vat_rate, max_branches, max_professionals, storage_quota_mb, features_json, is_active)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`
-    ).run(
-      id,
-      cleanCode,
-      name.trim().toUpperCase(),
-      (tagline || 'Plan comercial personalizado').trim(),
-      price,
-      vat,
-      branches,
-      pros,
-      quota,
-      JSON.stringify([`Hasta ${branches} sedes`, `Hasta ${pros} peluqueros`, `${quota} MB almacenamiento`])
-    );
-    logAudit(req.session!.uid, 'create_plan', 'subscription_plan', id, cleanCode);
-    res.status(201).json({ id, code: cleanCode });
+    const methodsList = normalizePaymentMethodsInput(acceptedPaymentMethods);
+    const finalMethods: PaymentMethodCode[] =
+      methodsList && methodsList.length > 0 ? methodsList : ['cash', 'card', 'bizum'];
+    const methodsJson = JSON.stringify(finalMethods);
+
+    const userId = `usr_${crypto.randomUUID()}`;
+    const now = new Date().toISOString();
+    let createdShopId: string | null = null;
+    let createdProId: string | null = null;
+    let createdShopName = '';
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare(
+        `INSERT INTO users (id, email, password_hash, full_name, phone, role, is_active, approval_status, default_city, gdpr_consent_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 'approved', ?, ?, ?)`
+      ).run(userId, cleanEmail, hashPassword(password), cleanName, cleanPhone, accountType, cleanCity, now, now);
+
+      if (accountType === 'barbershop_admin') {
+        createdShopName = shopName!.trim();
+        const slug =
+          createdShopName
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') +
+          '-' +
+          crypto.randomBytes(2).toString('hex');
+        createdShopId = `shop_${crypto.randomUUID()}`;
+        const branchId = `br_${crypto.randomUUID()}`;
+        db.prepare(
+          `INSERT INTO barbershops (id, owner_user_id, slug, name, description, phone, email, plan_code, subscription_status, accepted_payment_methods_json, approval_status, status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 'free', 'active', ?, 'approved', 'active', ?)`
+        ).run(
+          createdShopId,
+          userId,
+          slug,
+          createdShopName,
+          'Barbería dada de alta en MYBARBER con pago presencial en el establecimiento.',
+          cleanPhone,
+          cleanEmail,
+          methodsJson,
+          now
+        );
+        const hours = JSON.stringify({
+          mon: '09:30-20:30', tue: '09:30-20:30', wed: '09:30-20:30',
+          thu: '09:30-20:30', fri: '09:30-20:30', sat: '10:00-19:00', sun: 'closed',
+        });
+        db.prepare(
+          `INSERT INTO branches (id, barbershop_id, name, address_line, city, postal_code, latitude, longitude, phone, opening_hours_json, is_primary)
+           VALUES (?, ?, 'Sede Principal', ?, ?, ?, 40.4168, -3.7038, ?, ?, 1)`
+        ).run(branchId, createdShopId, addressLine!.trim(), cleanCity, (postalCode || '28001').trim(), cleanPhone, hours);
+      } else {
+        createdProId = `pro_${crypto.randomUUID()}`;
+        const slug =
+          cleanName
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/[^a-z0-9]+/g, '-')
+            .replace(/^-|-$/g, '') +
+          '-' +
+          crypto.randomBytes(2).toString('hex');
+        db.prepare(
+          `INSERT INTO professionals (id, user_id, slug, display_name, bio, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, accepted_payment_methods_json, approval_status, created_at)
+           VALUES (?, ?, ?, ?, ?, '["Degradados","Barba"]', '["Español"]', 'home', 1, 1, 1, ?, ?, 'approved', ?)`
+        ).run(
+          createdProId,
+          userId,
+          slug,
+          cleanName,
+          'Peluquero profesional a domicilio dado de alta en MYBARBER.',
+          cleanCity,
+          methodsJson,
+          now
+        );
+        for (let d = 1; d <= 6; d++) {
+          db.prepare(
+            `INSERT INTO schedules (id, professional_id, weekday, start_time, end_time, break_start, break_end)
+             VALUES (?, ?, ?, '10:00', '20:00', '14:00', '15:00')`
+          ).run(`sch_${crypto.randomUUID()}`, createdProId, d);
+        }
+      }
+
+      notifyUser(userId, 'welcome', 'Alta activada en MYBARBER', 'Tu cuenta profesional ha sido dada de alta y aprobada por el administrador.');
+      logAudit(req.session!.uid, 'admin_onboard_business', 'user', userId, `${accountType}: ${cleanEmail}`, {
+        shopId: createdShopId,
+        proId: createdProId,
+      });
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo crear el alta remota: ${(err as Error).message}` });
+      return;
+    }
+
+    const mailResult = await trySendApprovalStatusEmail({
+      toEmail: cleanEmail,
+      fullName: cleanName,
+      role: accountType,
+      status: 'approved_onboarding',
+      shopName: createdShopName || undefined,
+    });
+
+    res.status(201).json({
+      ok: true,
+      userId,
+      shopId: createdShopId,
+      proId: createdProId,
+      emailSent: mailResult.sent,
+    });
   });
 
-  router.patch('/superadmin/plans/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
-    const existing = db.prepare('SELECT * FROM subscription_plans WHERE id = ?').get(req.params.id) as
-      | Record<string, unknown>
+  router.post('/superadmin/approvals/:userId/approve', requireAuth, requireRoles('superadmin'), async (req: AuthRequest, res) => {
+    const target = db
+      .prepare('SELECT id, email, full_name, role, approval_status FROM users WHERE id = ?')
+      .get(req.params.userId) as
+      | { id: string; email: string; full_name: string; role: string; approval_status?: string }
       | undefined;
-    if (!existing) {
-      res.status(404).json({ error: 'Plan no encontrado.' });
+
+    if (!target || !['barbershop_admin', 'independent_pro'].includes(target.role)) {
+      res.status(404).json({ error: 'Solicitud de barbería o peluquero no encontrada.' });
       return;
     }
-    const { name, tagline, monthlyPriceCents, vatRate, maxBranches, maxProfessionals, storageQuotaMb, isActive } = req.body as {
-      name?: string;
-      tagline?: string;
-      monthlyPriceCents?: number;
-      vatRate?: number;
-      maxBranches?: number;
-      maxProfessionals?: number;
-      storageQuotaMb?: number;
-      isActive?: boolean;
-    };
-    const nextPrice =
-      monthlyPriceCents !== undefined && Number.isFinite(Number(monthlyPriceCents))
-        ? Math.max(0, Math.round(Number(monthlyPriceCents)))
-        : Number(existing.monthly_price_cents);
-    const nextVat =
-      vatRate !== undefined && Number.isFinite(Number(vatRate))
-        ? Math.min(50, Math.max(0, Number(vatRate)))
-        : Number(existing.vat_rate);
-    const nextBranches =
-      maxBranches !== undefined && Number.isFinite(Number(maxBranches))
-        ? Math.max(1, Math.round(Number(maxBranches)))
-        : Number(existing.max_branches);
-    const nextPros =
-      maxProfessionals !== undefined && Number.isFinite(Number(maxProfessionals))
-        ? Math.max(1, Math.round(Number(maxProfessionals)))
-        : Number(existing.max_professionals);
-    const nextQuota =
-      storageQuotaMb !== undefined && Number.isFinite(Number(storageQuotaMb))
-        ? Math.max(100, Math.round(Number(storageQuotaMb)))
-        : Number(existing.storage_quota_mb);
 
-    db.prepare(
-      `UPDATE subscription_plans SET
-        name = ?, tagline = ?, monthly_price_cents = ?, vat_rate = ?,
-        max_branches = ?, max_professionals = ?, storage_quota_mb = ?, is_active = ?
-       WHERE id = ?`
-    ).run(
-      name ? name.trim() : String(existing.name),
-      tagline !== undefined ? tagline.trim() : String(existing.tagline),
-      nextPrice,
-      nextVat,
-      nextBranches,
-      nextPros,
-      nextQuota,
-      typeof isActive === 'boolean' ? (isActive ? 1 : 0) : Number(existing.is_active),
-      req.params.id
-    );
-    logAudit(req.session!.uid, 'update_plan', 'subscription_plan', req.params.id);
-    res.json({ ok: true });
+    const shop = db.prepare('SELECT id, name FROM barbershops WHERE owner_user_id = ?').get(target.id) as
+      | { id: string; name: string }
+      | undefined;
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare(`UPDATE users SET is_active = 1, approval_status = 'approved' WHERE id = ?`).run(target.id);
+      if (target.role === 'barbershop_admin') {
+        db.prepare(`UPDATE barbershops SET approval_status = 'approved', status = 'active' WHERE owner_user_id = ?`).run(target.id);
+      } else {
+        db.prepare(`UPDATE professionals SET approval_status = 'approved', is_verified = 1 WHERE user_id = ?`).run(target.id);
+      }
+      notifyUser(target.id, 'approval_approved', 'Acceso aprobado en MYBARBER', 'El administrador ha aprobado tu cuenta. Ya puedes iniciar sesión.');
+      logAudit(req.session!.uid, 'approve_business_access', 'user', target.id, `${target.email} (${target.role})`);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo aprobar la solicitud: ${(err as Error).message}` });
+      return;
+    }
+
+    const mailResult = await trySendApprovalStatusEmail({
+      toEmail: target.email,
+      fullName: target.full_name,
+      role: target.role,
+      status: 'approved',
+      shopName: shop?.name,
+    });
+
+    res.json({ ok: true, emailSent: mailResult.sent, emailError: mailResult.error });
   });
 
-  router.patch('/superadmin/barbershops/:id/plan', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
-    const shop = db.prepare('SELECT id, name, owner_user_id FROM barbershops WHERE id = ?').get(req.params.id) as
-      | { id: string; name: string; owner_user_id: string }
+  router.post('/superadmin/approvals/:userId/reject', requireAuth, requireRoles('superadmin'), async (req: AuthRequest, res) => {
+    const target = db
+      .prepare('SELECT id, email, full_name, role FROM users WHERE id = ?')
+      .get(req.params.userId) as
+      | { id: string; email: string; full_name: string; role: string }
       | undefined;
-    if (!shop) {
-      res.status(404).json({ error: 'Barbería no encontrada.' });
-      return;
-    }
-    const { planCode, subscriptionStatus } = req.body as { planCode?: string; subscriptionStatus?: string };
-    const plan = db.prepare('SELECT code, name FROM subscription_plans WHERE code = ?').get(planCode || '') as
-      | { code: string; name: string }
-      | undefined;
-    if (!plan) {
-      res.status(400).json({ error: 'Plan de suscripción no válido.' });
-      return;
-    }
-    const subStatus = ['active', 'trialing', 'past_due', 'canceled'].includes(subscriptionStatus || '')
-      ? subscriptionStatus!
-      : 'active';
 
-    db.prepare('UPDATE barbershops SET plan_code = ?, subscription_status = ? WHERE id = ?').run(plan.code, subStatus, shop.id);
-    notifyUser(
-      shop.owner_user_id,
-      'plan_updated_by_admin',
-      `Plan actualizado a ${plan.name}`,
-      `La administración de MYBARBER ha asignado el plan ${plan.name} (${subStatus}) a ${shop.name}.`
-    );
-    logAudit(req.session!.uid, 'assign_shop_plan', 'barbershop', shop.id, `${shop.name} -> ${plan.code} (${subStatus})`);
-    res.json({ ok: true });
+    if (!target || !['barbershop_admin', 'independent_pro'].includes(target.role)) {
+      res.status(404).json({ error: 'Solicitud no encontrada.' });
+      return;
+    }
+
+    const { reason } = (req.body || {}) as { reason?: string };
+    const cleanReason = (reason || '').trim();
+    const shop = db.prepare('SELECT id, name FROM barbershops WHERE owner_user_id = ?').get(target.id) as
+      | { id: string; name: string }
+      | undefined;
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      db.prepare(`UPDATE users SET is_active = 0, approval_status = 'rejected' WHERE id = ?`).run(target.id);
+      if (target.role === 'barbershop_admin') {
+        db.prepare(`UPDATE barbershops SET approval_status = 'rejected' WHERE owner_user_id = ?`).run(target.id);
+      } else {
+        db.prepare(`UPDATE professionals SET approval_status = 'rejected' WHERE user_id = ?`).run(target.id);
+      }
+      logAudit(req.session!.uid, 'reject_business_access', 'user', target.id, cleanReason || target.email);
+      db.exec('COMMIT');
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo rechazar la solicitud: ${(err as Error).message}` });
+      return;
+    }
+
+    const mailResult = await trySendApprovalStatusEmail({
+      toEmail: target.email,
+      fullName: target.full_name,
+      role: target.role,
+      status: 'rejected',
+      shopName: shop?.name,
+      reason: cleanReason,
+    });
+
+    res.json({ ok: true, emailSent: mailResult.sent });
   });
 
   router.post('/superadmin/bonuses', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
@@ -4564,8 +5000,6 @@ export function createApiRouter() {
       title,
       discountPercent,
       creditCents,
-      bonusMonths,
-      targetPlanCode,
       notes,
       expiresAt,
     } = req.body as {
@@ -4574,14 +5008,12 @@ export function createApiRouter() {
       title?: string;
       discountPercent?: number;
       creditCents?: number;
-      bonusMonths?: number;
-      targetPlanCode?: string;
       notes?: string;
       expiresAt?: string;
     };
 
-    if (!barbershopId || !title?.trim() || !['commission_discount', 'fee_credit', 'plan_credit'].includes(bonusType || '')) {
-      res.status(400).json({ error: 'Selecciona barbería, tipo de bonificación y título.' });
+    if (!barbershopId || !title?.trim() || !['commission_discount', 'fee_credit'].includes(bonusType || '')) {
+      res.status(400).json({ error: 'Selecciona barbería, tipo de bonificación (descuento de comisión o saldo) y título.' });
       return;
     }
     const shop = db.prepare('SELECT id, name, owner_user_id FROM barbershops WHERE id = ?').get(barbershopId) as
@@ -4594,14 +5026,6 @@ export function createApiRouter() {
 
     const cleanPct = bonusType === 'commission_discount' ? Math.min(100, Math.max(1, Number(discountPercent || 0))) : 0;
     const cleanCredit = bonusType === 'fee_credit' ? Math.max(100, Math.round(Number(creditCents || 0))) : 0;
-    const cleanMonths = bonusType === 'plan_credit' ? Math.min(24, Math.max(1, Math.round(Number(bonusMonths || 1)))) : 0;
-    let cleanTargetPlan: string | null = null;
-    if (bonusType === 'plan_credit' && targetPlanCode) {
-      const planExists = db.prepare('SELECT code FROM subscription_plans WHERE code = ?').get(targetPlanCode) as
-        | { code: string }
-        | undefined;
-      if (planExists) cleanTargetPlan = planExists.code;
-    }
 
     const id = `bon_${crypto.randomUUID()}`;
     const now = new Date().toISOString();
@@ -4611,7 +5035,7 @@ export function createApiRouter() {
       `INSERT INTO barbershop_bonuses (
         id, barbershop_id, bonus_type, title, discount_percent, credit_cents, remaining_credit_cents,
         bonus_months, target_plan_code, notes, expires_at, is_active, granted_by_user_id, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, NULL, ?, ?, 1, ?, ?)`
     ).run(
       id,
       shop.id,
@@ -4620,23 +5044,17 @@ export function createApiRouter() {
       cleanPct,
       cleanCredit,
       cleanCredit,
-      cleanMonths,
-      cleanTargetPlan,
       (notes || '').trim(),
       exp,
       req.session!.uid,
       now
     );
 
-    if (bonusType === 'plan_credit' && cleanTargetPlan) {
-      db.prepare(`UPDATE barbershops SET plan_code = ?, subscription_status = 'active' WHERE id = ?`).run(cleanTargetPlan, shop.id);
-    }
-
     notifyUser(
       shop.owner_user_id,
       'barbershop_bonus_granted',
       `Nueva bonificación: ${title.trim()}`,
-      `Se ha concedido una bonificación activa a ${shop.name}. Consúltala en Suscripción y Pagos.`
+      `Se ha concedido una bonificación activa a ${shop.name}. Consúltala en Pagos y Bonos.`
     );
     logAudit(req.session!.uid, 'grant_barbershop_bonus', 'barbershop_bonus', id, `${shop.name}: ${title.trim()}`);
     res.status(201).json({ id });
@@ -5151,7 +5569,8 @@ export function createApiRouter() {
           `SELECT b.id as barbershop_id, b.name as shop_name, b.logo_url, u.id as user_id, u.full_name, u.avatar_url, u.role
            FROM barbershops b
            JOIN users u ON u.id = b.owner_user_id
-           WHERE b.status = 'active' AND u.is_active = 1 AND u.id != ?`
+           WHERE b.status = 'active' AND COALESCE(b.approval_status, 'approved') = 'approved'
+             AND u.is_active = 1 AND COALESCE(u.approval_status, 'approved') = 'approved' AND u.id != ?`
         )
         .all(uid) as Array<Record<string, unknown>>;
       for (const s of shops) {
@@ -5177,7 +5596,9 @@ export function createApiRouter() {
            JOIN users u ON u.id = p.user_id
            LEFT JOIN employees e ON e.professional_id = p.id AND e.status = 'active'
            LEFT JOIN barbershops bs ON bs.id = e.barbershop_id
-           WHERE u.is_active = 1 AND u.id != ? AND (bs.id IS NULL OR bs.status = 'active')`
+           WHERE u.is_active = 1 AND COALESCE(u.approval_status, 'approved') = 'approved'
+             AND COALESCE(p.approval_status, 'approved') = 'approved'
+             AND u.id != ? AND (bs.id IS NULL OR (bs.status = 'active' AND COALESCE(bs.approval_status, 'approved') = 'approved'))`
         )
         .all(uid) as Array<Record<string, unknown>>;
       for (const p of pros) {

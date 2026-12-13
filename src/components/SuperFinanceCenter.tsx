@@ -1,16 +1,15 @@
 import { FormEvent, useState } from 'react';
-import { Award, CreditCard, Download, Layers, Percent, Plus, Trash2 } from 'lucide-react';
+import { Award, CreditCard, Download, Percent, Plus, Trash2 } from 'lucide-react';
 import {
   BarbershopBonus,
   CommissionRule,
   PaymentRecord,
   ShopBalanceRow,
-  SubscriptionPlan,
 } from '../types';
 import { apiFetch, formatEur } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
-export type SuperFinanceTab = 'payments' | 'commissions' | 'plans' | 'bonuses';
+export type SuperFinanceTab = 'payments' | 'commissions' | 'bonuses';
 
 interface SuperFinanceCenterProps {
   initialTab?: SuperFinanceTab;
@@ -22,11 +21,9 @@ interface SuperFinanceCenterProps {
   };
   payments: PaymentRecord[];
   commissions: CommissionRule[];
-  plans: SubscriptionPlan[];
   bonuses: BarbershopBonus[];
   shopBalances: ShopBalanceRow[];
   barbershops: Array<{ id: string; name: string; slug: string; plan_code: string; subscription_status?: string; status: string; rating_avg: number }>;
-  stripeConfigured: boolean;
   onReload: () => Promise<void> | void;
   notifyOk: (msg: string) => void;
   setErrorMsg: (msg: string) => void;
@@ -37,11 +34,9 @@ export function SuperFinanceCenter({
   finance,
   payments,
   commissions,
-  plans,
   bonuses,
   shopBalances,
   barbershops,
-  stripeConfigured,
   onReload,
   notifyOk,
   setErrorMsg,
@@ -52,7 +47,6 @@ export function SuperFinanceCenter({
   // Payments filter state
   const [paySearch, setPaySearch] = useState('');
   const [payStatusFilter, setPayStatusFilter] = useState('all');
-  const [payTypeFilter, setPayTypeFilter] = useState('all');
   const [confirmRefundId, setConfirmRefundId] = useState<string | null>(null);
 
   // Commission editing & creation state
@@ -66,35 +60,12 @@ export function SuperFinanceCenter({
   const [newCommNewPct, setNewCommNewPct] = useState('8');
   const [newCommRecPct, setNewCommRecPct] = useState('3');
 
-  // Plans editing & creation state
-  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
-  const [epName, setEpName] = useState('');
-  const [epTagline, setEpTagline] = useState('');
-  const [epPriceEur, setEpPriceEur] = useState('0');
-  const [epVat, setEpVat] = useState('21');
-  const [epBranches, setEpBranches] = useState('1');
-  const [epPros, setEpPros] = useState('5');
-  const [epQuota, setEpQuota] = useState('5120');
-
-  const [newPlanCode, setNewPlanCode] = useState('');
-  const [newPlanName, setNewPlanName] = useState('');
-  const [newPlanTagline, setNewPlanTagline] = useState('');
-  const [newPlanPriceEur, setNewPlanPriceEur] = useState('49');
-  const [newPlanBranches, setNewPlanBranches] = useState('5');
-  const [newPlanPros, setNewPlanPros] = useState('25');
-
-  const [assignShopId, setAssignShopId] = useState(barbershops[0]?.id || '');
-  const [assignPlanCode, setAssignPlanCode] = useState(plans[0]?.code || 'pro');
-  const [assignSubStatus, setAssignSubStatus] = useState('active');
-
   // Bonuses creation state
   const [bonusShopId, setBonusShopId] = useState(barbershops[0]?.id || '');
-  const [bonusType, setBonusType] = useState<'commission_discount' | 'fee_credit' | 'plan_credit'>('commission_discount');
+  const [bonusType, setBonusType] = useState<'commission_discount' | 'fee_credit'>('commission_discount');
   const [bonusTitle, setBonusTitle] = useState('');
   const [bonusDiscountPct, setBonusDiscountPct] = useState('25');
   const [bonusCreditEur, setBonusCreditEur] = useState('25');
-  const [bonusMonths, setBonusMonths] = useState('2');
-  const [bonusTargetPlan, setBonusTargetPlan] = useState('business');
   const [bonusExpires, setBonusExpires] = useState('');
   const [bonusNotes, setBonusNotes] = useState('');
   const [confirmDelBonusId, setConfirmDelBonusId] = useState<string | null>(null);
@@ -102,7 +73,6 @@ export function SuperFinanceCenter({
   const q = paySearch.trim().toLowerCase();
   const filteredPayments = payments.filter((py) => {
     if (payStatusFilter !== 'all' && py.status !== payStatusFilter) return false;
-    if (payTypeFilter !== 'all' && py.type !== payTypeFilter) return false;
     if (q) {
       const hay = `${py.booking_code || ''} ${py.barbershop_name || ''} ${py.client_name || ''} ${py.client_email || ''} ${py.provider_intent_id || ''}`.toLowerCase();
       if (!hay.includes(q)) return false;
@@ -178,67 +148,6 @@ export function SuperFinanceCenter({
     }
   };
 
-  const handleSavePlan = async (planId: string) => {
-    try {
-      await apiFetch(`/superadmin/plans/${planId}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          name: epName,
-          tagline: epTagline,
-          monthlyPriceCents: Math.round(Number(epPriceEur) * 100),
-          vatRate: Number(epVat),
-          maxBranches: Number(epBranches),
-          maxProfessionals: Number(epPros),
-          storageQuotaMb: Number(epQuota),
-        }),
-      });
-      setEditingPlanId(null);
-      notifyOk('Plan comercial actualizado correctamente.');
-      await onReload();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const handleCreatePlan = async (e: FormEvent) => {
-    e.preventDefault();
-    try {
-      await apiFetch('/superadmin/plans', {
-        method: 'POST',
-        body: JSON.stringify({
-          code: newPlanCode,
-          name: newPlanName,
-          tagline: newPlanTagline,
-          monthlyPriceCents: Math.round(Number(newPlanPriceEur) * 100),
-          maxBranches: Number(newPlanBranches),
-          maxProfessionals: Number(newPlanPros),
-        }),
-      });
-      setNewPlanCode('');
-      setNewPlanName('');
-      setNewPlanTagline('');
-      notifyOk('Nuevo plan comercial creado.');
-      await onReload();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
-  const handleAssignShopPlan = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!assignShopId) return;
-    try {
-      await apiFetch(`/superadmin/barbershops/${assignShopId}/plan`, {
-        method: 'PATCH',
-        body: JSON.stringify({ planCode: assignPlanCode, subscriptionStatus: assignSubStatus }),
-      });
-      notifyOk('Plan de suscripción asignado a la barbería.');
-      await onReload();
-    } catch (err) {
-      setErrorMsg((err as Error).message);
-    }
-  };
-
   const handleGrantBonus = async (e: FormEvent) => {
     e.preventDefault();
     if (!bonusShopId) return;
@@ -251,8 +160,6 @@ export function SuperFinanceCenter({
           title: bonusTitle,
           discountPercent: bonusType === 'commission_discount' ? Number(bonusDiscountPct) : 0,
           creditCents: bonusType === 'fee_credit' ? Math.round(Number(bonusCreditEur) * 100) : 0,
-          bonusMonths: bonusType === 'plan_credit' ? Number(bonusMonths) : 0,
-          targetPlanCode: bonusType === 'plan_credit' ? bonusTargetPlan : undefined,
           expiresAt: bonusExpires ? new Date(`${bonusExpires}T23:59:59`).toISOString() : undefined,
           notes: bonusNotes,
         }),
@@ -269,7 +176,6 @@ export function SuperFinanceCenter({
   const tabs: Array<{ id: SuperFinanceTab; label: string; icon: typeof CreditCard; count?: number }> = [
     { id: 'payments', label: 'Pagos y Liquidaciones', icon: CreditCard, count: payments.length },
     { id: 'commissions', label: 'Comisiones', icon: Percent, count: commissions.length },
-    { id: 'plans', label: 'Planes de Suscripción', icon: Layers, count: plans.length },
     { id: 'bonuses', label: 'Bonificaciones a Barberías', icon: Award, count: bonuses.filter((b) => b.is_active === 1).length },
   ];
 
@@ -278,7 +184,7 @@ export function SuperFinanceCenter({
       {/* Top KPI Row */}
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-          <p className="text-xs text-[#525866]">Volumen cobrado</p>
+          <p className="text-xs text-[#525866]">Volumen registrado</p>
           <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(finance.total_volume_cents)}</p>
         </div>
         <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
@@ -286,16 +192,15 @@ export function SuperFinanceCenter({
           <p className="font-mono-num text-2xl font-bold text-[#9A6B2F] mt-1">{formatEur(finance.commission_revenue_cents)}</p>
         </div>
         <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-          <p className="text-xs text-[#525866]">Suscripciones / Reembolsos</p>
-          <p className="font-mono-num text-lg font-bold text-[#15803D] mt-1">
-            +{formatEur(finance.subscription_revenue_cents)}{' '}
-            <span className="text-[#DC2626] text-xs font-normal">/ -{formatEur(finance.refunded_cents)}</span>
+          <p className="text-xs text-[#525866]">Reembolsos históricos</p>
+          <p className="font-mono-num text-2xl font-bold text-[#DC2626] mt-1">
+            {formatEur(finance.refunded_cents)}
           </p>
         </div>
         <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-          <p className="text-xs text-[#525866]">Pasarela Stripe &amp; Bonos activos</p>
-          <p className={`text-sm font-semibold mt-1.5 ${stripeConfigured ? 'text-[#15803D]' : 'text-[#9A6B2F]'}`}>
-            {stripeConfigured ? 'Stripe conectado' : 'Modo simulación local'} · {bonuses.filter((b) => b.is_active === 1).length} bonos
+          <p className="text-xs text-[#525866]">Modalidad de cobro &amp; Bonos</p>
+          <p className="text-sm font-semibold mt-1.5 text-[#15803D]">
+            Pago presencial · {bonuses.filter((b) => b.is_active === 1).length} bonos activos
           </p>
         </div>
       </div>
@@ -342,15 +247,6 @@ export function SuperFinanceCenter({
                 placeholder="Buscar por código de cita, comercio, cliente o ID..."
                 className="flex-1 min-w-[220px] px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
               />
-              <select
-                value={payTypeFilter}
-                onChange={(e) => setPayTypeFilter(e.target.value)}
-                className="px-3 py-2 text-xs bg-white border border-[#D8D7D2] rounded-lg"
-              >
-                <option value="all">Todos los tipos</option>
-                <option value="booking">Reservas</option>
-                <option value="subscription">Suscripciones</option>
-              </select>
               <select
                 value={payStatusFilter}
                 onChange={(e) => setPayStatusFilter(e.target.value)}
@@ -491,7 +387,6 @@ export function SuperFinanceCenter({
                 <thead className="bg-[#F8F8F7] border-b border-[#E6E5E1] text-[#525866]">
                   <tr>
                     <th className="py-2.5 px-4 font-medium">Barbería</th>
-                    <th className="py-2.5 px-4 font-medium">Plan</th>
                     <th className="py-2.5 px-4 font-medium text-right">Citas</th>
                     <th className="py-2.5 px-4 font-medium text-right">Bruto reservas</th>
                     <th className="py-2.5 px-4 font-medium text-right">Comisión</th>
@@ -503,7 +398,6 @@ export function SuperFinanceCenter({
                   {shopBalances.map((sb) => (
                     <tr key={sb.id}>
                       <td className="py-2.5 px-4 font-semibold text-[#121316]">{sb.name}</td>
-                      <td className="py-2.5 px-4 font-mono-num uppercase text-[#9A6B2F]">{sb.plan_code}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num">{sb.booking_count}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num">{formatEur(sb.gross_cents)}</td>
                       <td className="py-2.5 px-4 text-right font-mono-num text-[#9A6B2F]">{formatEur(sb.fee_cents)}</td>
@@ -727,189 +621,7 @@ export function SuperFinanceCenter({
       )}
 
       {/* =========================================================
-          TAB 3: PLANES DE SUSCRIPCIÓN Y ASIGNACIÓN DIRECTA
-         ========================================================= */}
-      {tab === 'plans' && (
-        <div className="space-y-6">
-          <div className="grid md:grid-cols-2 gap-4">
-            {plans.map((p) => {
-              const isEd = editingPlanId === p.id;
-              return (
-                <div key={p.id} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3 text-xs">
-                  {isEd ? (
-                    <div className="space-y-2.5">
-                      <div className="grid grid-cols-2 gap-2">
-                        <div>
-                          <label className="block text-[11px] text-[#525866] mb-1">Nombre</label>
-                          <input type="text" value={epName} onChange={(e) => setEpName(e.target.value)} className="w-full px-2.5 py-1.5 border border-[#D8D7D2] rounded-lg" />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-[#525866] mb-1">Precio mensual (€)</label>
-                          <input type="number" step="0.1" min={0} value={epPriceEur} onChange={(e) => setEpPriceEur(e.target.value)} className="w-full px-2.5 py-1.5 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                        </div>
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#525866] mb-1">Descripción / Tagline</label>
-                        <input type="text" value={epTagline} onChange={(e) => setEpTagline(e.target.value)} className="w-full px-2.5 py-1.5 border border-[#D8D7D2] rounded-lg" />
-                      </div>
-                      <div className="grid grid-cols-4 gap-2">
-                        <div>
-                          <label className="block text-[11px] text-[#525866] mb-1">IVA (%)</label>
-                          <input type="number" value={epVat} onChange={(e) => setEpVat(e.target.value)} className="w-full px-2 py-1.5 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-[#525866] mb-1">Máx. sedes</label>
-                          <input type="number" min={1} value={epBranches} onChange={(e) => setEpBranches(e.target.value)} className="w-full px-2 py-1.5 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-[#525866] mb-1">Máx. pros</label>
-                          <input type="number" min={1} value={epPros} onChange={(e) => setEpPros(e.target.value)} className="w-full px-2 py-1.5 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] text-[#525866] mb-1">MB disco</label>
-                          <input type="number" min={100} value={epQuota} onChange={(e) => setEpQuota(e.target.value)} className="w-full px-2 py-1.5 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                        </div>
-                      </div>
-                      <div className="flex gap-2 pt-1">
-                        <button type="button" onClick={() => handleSavePlan(p.id)} className="px-3.5 py-1.5 bg-[#121316] text-white rounded-lg cursor-pointer">Guardar cambios</button>
-                        <button type="button" onClick={() => setEditingPlanId(null)} className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg cursor-pointer">Cancelar</button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <p className="font-display font-bold text-base text-[#9A6B2F]">
-                            {p.name} <span className="text-[11px] font-mono-num text-[#525866]">({p.code})</span>
-                          </p>
-                          <p className="text-[#525866] mt-0.5">{p.tagline}</p>
-                        </div>
-                        <p className="font-mono-num text-xl font-bold text-[#121316]">{formatEur(p.monthly_price_cents)}/mes</p>
-                      </div>
-                      <p className="font-mono-num text-[#525866]">
-                        {p.max_branches} sedes · {p.max_professionals} peluqueros · {p.storage_quota_mb} MB · IVA {p.vat_rate}% ·{' '}
-                        <span className={p.is_active ? 'text-[#15803D] font-medium' : 'text-[#DC2626] font-medium'}>
-                          {p.is_active ? 'Visible' : 'Oculto'}
-                        </span>
-                      </p>
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditingPlanId(p.id);
-                            setEpName(p.name);
-                            setEpTagline(p.tagline);
-                            setEpPriceEur(String(p.monthly_price_cents / 100));
-                            setEpVat(String(p.vat_rate));
-                            setEpBranches(String(p.max_branches));
-                            setEpPros(String(p.max_professionals));
-                            setEpQuota(String(p.storage_quota_mb));
-                          }}
-                          className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
-                        >
-                          Editar plan
-                        </button>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await apiFetch(`/superadmin/plans/${p.id}`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ isActive: !p.is_active }),
-                              });
-                              notifyOk('Visibilidad del plan actualizada.');
-                              await onReload();
-                            } catch (err) {
-                              setErrorMsg((err as Error).message);
-                            }
-                          }}
-                          className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
-                        >
-                          {p.is_active ? 'Ocultar' : 'Activar'}
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="grid md:grid-cols-2 gap-6">
-            {/* Assign plan to shop */}
-            <form onSubmit={handleAssignShopPlan} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3 text-xs">
-              <h3 className="font-display font-semibold text-sm text-[#121316]">Asignar Plan Directamente a Barbería</h3>
-              <p className="text-[#525866]">Cambia el plan y estado de suscripción de cualquier establecimiento sin pasar por pasarela.</p>
-              <div>
-                <label className="block text-[#525866] mb-1">Barbería</label>
-                <select value={assignShopId} onChange={(e) => setAssignShopId(e.target.value)} className="w-full px-3 py-2 bg-white border border-[#D8D7D2] rounded-lg">
-                  {barbershops.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name} (actual: {s.plan_code.toUpperCase()})</option>
-                  ))}
-                </select>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[#525866] mb-1">Nuevo plan</label>
-                  <select value={assignPlanCode} onChange={(e) => setAssignPlanCode(e.target.value)} className="w-full px-3 py-2 bg-white border border-[#D8D7D2] rounded-lg">
-                    {plans.map((p) => (
-                      <option key={p.id} value={p.code}>{p.name} ({formatEur(p.monthly_price_cents)})</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[#525866] mb-1">Estado suscripción</label>
-                  <select value={assignSubStatus} onChange={(e) => setAssignSubStatus(e.target.value)} className="w-full px-3 py-2 bg-white border border-[#D8D7D2] rounded-lg">
-                    <option value="active">Activa</option>
-                    <option value="trialing">Prueba (Trialing)</option>
-                    <option value="past_due">Pendiente pago</option>
-                    <option value="canceled">Cancelada</option>
-                  </select>
-                </div>
-              </div>
-              <button type="submit" className="px-4 py-2 bg-[#121316] text-white font-medium rounded-lg cursor-pointer">
-                Asignar plan a barbería
-              </button>
-            </form>
-
-            {/* Create new plan */}
-            <form onSubmit={handleCreatePlan} className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-3 text-xs">
-              <h3 className="font-display font-semibold text-sm text-[#121316]">Crear Nuevo Plan Comercial</h3>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[#525866] mb-1">Código único</label>
-                  <input type="text" required value={newPlanCode} onChange={(e) => setNewPlanCode(e.target.value)} placeholder="vip" className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                </div>
-                <div>
-                  <label className="block text-[#525866] mb-1">Nombre visible</label>
-                  <input type="text" required value={newPlanName} onChange={(e) => setNewPlanName(e.target.value)} placeholder="VIP PARTNER" className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg" />
-                </div>
-              </div>
-              <input type="text" value={newPlanTagline} onChange={(e) => setNewPlanTagline(e.target.value)} placeholder="Subtítulo o público objetivo" className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg" />
-              <div className="grid grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[#525866] mb-1">Precio (€/mes)</label>
-                  <input type="number" step="0.5" min={0} required value={newPlanPriceEur} onChange={(e) => setNewPlanPriceEur(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                </div>
-                <div>
-                  <label className="block text-[#525866] mb-1">Máx. sedes</label>
-                  <input type="number" min={1} required value={newPlanBranches} onChange={(e) => setNewPlanBranches(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                </div>
-                <div>
-                  <label className="block text-[#525866] mb-1">Máx. pros</label>
-                  <input type="number" min={1} required value={newPlanPros} onChange={(e) => setNewPlanPros(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                </div>
-              </div>
-              <button type="submit" className="px-4 py-2 bg-[#9A6B2F] text-white font-medium rounded-lg cursor-pointer">
-                Crear plan
-              </button>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* =========================================================
-          TAB 4: BONIFICACIONES A BARBERÍAS
+          TAB 3: BONIFICACIONES A BARBERÍAS
          ========================================================= */}
       {tab === 'bonuses' && (
         <div className="space-y-6">
@@ -917,7 +629,7 @@ export function SuperFinanceCenter({
             <div>
               <h2 className="font-display font-semibold text-sm text-[#121316]">Conceder Bonificación o Incentivo a una Barbería</h2>
               <p className="text-[#525866] mt-0.5">
-                Los descuentos de comisión y créditos de saldo se aplican automáticamente en cada nueva reserva online de la barbería.
+                Los descuentos de comisión y créditos de saldo se aplican automáticamente en las reservas de la barbería.
               </p>
             </div>
 
@@ -926,7 +638,7 @@ export function SuperFinanceCenter({
                 <label className="block text-[#525866] mb-1">Barbería beneficiaria</label>
                 <select value={bonusShopId} onChange={(e) => setBonusShopId(e.target.value)} className="w-full px-3 py-2 bg-white border border-[#D8D7D2] rounded-lg">
                   {barbershops.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.plan_code.toUpperCase()})</option>
+                    <option key={s.id} value={s.id}>{s.name}</option>
                   ))}
                 </select>
               </div>
@@ -934,12 +646,11 @@ export function SuperFinanceCenter({
                 <label className="block text-[#525866] mb-1">Tipo de bonificación</label>
                 <select
                   value={bonusType}
-                  onChange={(e) => setBonusType(e.target.value as 'commission_discount' | 'fee_credit' | 'plan_credit')}
+                  onChange={(e) => setBonusType(e.target.value as 'commission_discount' | 'fee_credit')}
                   className="w-full px-3 py-2 bg-white border border-[#D8D7D2] rounded-lg"
                 >
                   <option value="commission_discount">Descuento % sobre comisiones</option>
                   <option value="fee_credit">Saldo en € para cubrir comisiones</option>
-                  <option value="plan_credit">Meses gratis de plan comercial</option>
                 </select>
               </div>
               <div>
@@ -983,30 +694,6 @@ export function SuperFinanceCenter({
                     className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num"
                   />
                 </div>
-              )}
-              {bonusType === 'plan_credit' && (
-                <>
-                  <div>
-                    <label className="block text-[#525866] mb-1">Meses bonificados</label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={24}
-                      required
-                      value={bonusMonths}
-                      onChange={(e) => setBonusMonths(e.target.value)}
-                      className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[#525866] mb-1">Activar plan</label>
-                    <select value={bonusTargetPlan} onChange={(e) => setBonusTargetPlan(e.target.value)} className="w-full px-3 py-2 bg-white border border-[#D8D7D2] rounded-lg">
-                      {plans.map((p) => (
-                        <option key={p.id} value={p.code}>{p.name}</option>
-                      ))}
-                    </select>
-                  </div>
-                </>
               )}
               <div>
                 <label className="block text-[#525866] mb-1">Fecha caducidad (opcional)</label>

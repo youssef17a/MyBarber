@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import {
   Calendar,
   Check,
@@ -11,6 +11,7 @@ import {
   Mail,
   MapPin,
   MessageSquare,
+  Phone,
   Play,
   Scissors,
   Server,
@@ -20,7 +21,9 @@ import {
   Star,
   Store,
   Terminal,
+  UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import {
   AuthUser,
@@ -28,9 +31,10 @@ import {
   BookingRow,
   ChatLaunchTarget,
   CommissionRule,
+  PaymentMethodCode,
   PaymentRecord,
+  PendingApprovalRow,
   ShopBalanceRow,
-  SubscriptionPlan,
 } from '../types';
 import { apiFetch, formatEur, SERVER_DOMAIN, setAuthToken } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -106,10 +110,10 @@ export function WorkspaceDashboard({
       refunded_cents: number;
     };
     bookingKpis: { total: number; completed: number; canceled: number; home_services: number };
-    users: Array<{ id: string; email: string; full_name: string; role: string; is_active: number; mfa_enabled?: number }>;
+    users: Array<{ id: string; email: string; full_name: string; phone?: string | null; role: string; approval_status?: string; is_active: number; mfa_enabled?: number }>;
     barbershops: Array<{ id: string; name: string; slug: string; plan_code: string; subscription_status?: string; status: string; rating_avg: number }>;
     professionals: Array<{ id: string; display_name: string; home_base_city: string; is_verified: number; completed_services_count: number }>;
-    plans: SubscriptionPlan[];
+    pendingApprovals?: PendingApprovalRow[];
     commissions: CommissionRule[];
     bonuses: BarbershopBonus[];
     shopBalances: ShopBalanceRow[];
@@ -124,6 +128,19 @@ export function WorkspaceDashboard({
   } | null>(null);
   const [superFinanceTab, setSuperFinanceTab] = useState<SuperFinanceTab>('payments');
   const [superFinanceKey, setSuperFinanceKey] = useState(0);
+  // Remote Onboarding state
+  const [obRole, setObRole] = useState<'barbershop_admin' | 'independent_pro'>('barbershop_admin');
+  const [obFullName, setObFullName] = useState('');
+  const [obEmail, setObEmail] = useState('');
+  const [obPassword, setObPassword] = useState('');
+  const [obPhone, setObPhone] = useState('');
+  const [obCity, setObCity] = useState('Madrid');
+  const [obShopName, setObShopName] = useState('');
+  const [obAddressLine, setObAddressLine] = useState('');
+  const [obPostalCode, setObPostalCode] = useState('28001');
+  const [obMethods, setObMethods] = useState<PaymentMethodCode[]>(['cash', 'card', 'bizum']);
+  const [obSubmitting, setObSubmitting] = useState(false);
+  const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [cfgDomain, setCfgDomain] = useState(SERVER_DOMAIN);
   const [cfgHttpsPort, setCfgHttpsPort] = useState('5687');
   const [cfgAppUrl, setCfgAppUrl] = useState(`https://${SERVER_DOMAIN}:5687`);
@@ -274,6 +291,72 @@ export function WorkspaceDashboard({
       notifyOk(`Acceso delegado iniciado como ${res.user.email} (registrado en auditoría).`);
     } catch (err) {
       setErrorMsg((err as Error).message);
+    }
+  };
+
+  const handleRemoteOnboarding = async (e: FormEvent) => {
+    e.preventDefault();
+    if (obPhone.replace(/\D/g, '').length < 6) {
+      setErrorMsg('Introduce un teléfono de contacto válido.');
+      return;
+    }
+    if (obMethods.length === 0) {
+      setErrorMsg('Selecciona al menos un método de pago aceptado.');
+      return;
+    }
+    setObSubmitting(true);
+    try {
+      const res = await apiFetch<{ emailSent?: boolean }>('/superadmin/onboarding', {
+        method: 'POST',
+        body: JSON.stringify({
+          role: obRole,
+          fullName: obFullName.trim(),
+          email: obEmail.trim(),
+          password: obPassword,
+          phone: obPhone.trim(),
+          city: obCity.trim(),
+          shopName: obRole === 'barbershop_admin' ? obShopName.trim() : undefined,
+          addressLine: obRole === 'barbershop_admin' ? obAddressLine.trim() : undefined,
+          postalCode: obRole === 'barbershop_admin' ? obPostalCode.trim() : undefined,
+          acceptedPaymentMethods: obMethods,
+        }),
+      });
+      setObFullName('');
+      setObEmail('');
+      setObPassword('');
+      setObPhone('');
+      setObShopName('');
+      setObAddressLine('');
+      notifyOk(
+        res.emailSent
+          ? 'Alta remota completada y correo de acceso enviado.'
+          : 'Alta remota completada y activada en el catálogo.'
+      );
+      await loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setObSubmitting(false);
+    }
+  };
+
+  const handleApprovalAction = async (userId: string, action: 'approve' | 'reject') => {
+    setApprovalBusyId(userId);
+    try {
+      const res = await apiFetch<{ ok: boolean; emailSent?: boolean }>(
+        `/superadmin/approvals/${userId}/${action}`,
+        { method: 'POST', body: JSON.stringify({}) }
+      );
+      notifyOk(
+        action === 'approve'
+          ? `Acceso aprobado y publicado${res.emailSent ? ' (aviso enviado por correo)' : ''}.`
+          : `Solicitud rechazada${res.emailSent ? ' (aviso enviado por correo)' : ''}.`
+      );
+      await loadWorkspaceData();
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setApprovalBusyId(null);
     }
   };
 
@@ -472,16 +555,16 @@ export function WorkspaceDashboard({
             <div className="space-y-6">
               <div className="grid sm:grid-cols-4 gap-4">
                 <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                  <p className="text-xs text-[#525866]">Volumen total procesado</p>
+                  <p className="text-xs text-[#525866]">Volumen registrado</p>
                   <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(superData.finance.total_volume_cents)}</p>
                 </div>
                 <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-                  <p className="text-xs text-[#525866]">Ingresos suscripciones</p>
-                  <p className="font-mono-num text-2xl font-bold text-[#15803D] mt-1">{formatEur(superData.finance.subscription_revenue_cents)}</p>
+                  <p className="text-xs text-[#525866]">Solicitudes pendientes</p>
+                  <p className="font-mono-num text-2xl font-bold text-[#9A6B2F] mt-1">{superData.pendingApprovals?.length || 0}</p>
                 </div>
                 <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
                   <p className="text-xs text-[#525866]">Ingresos comisiones</p>
-                  <p className="font-mono-num text-2xl font-bold text-[#9A6B2F] mt-1">{formatEur(superData.finance.commission_revenue_cents)}</p>
+                  <p className="font-mono-num text-2xl font-bold text-[#15803D] mt-1">{formatEur(superData.finance.commission_revenue_cents)}</p>
                 </div>
                 <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
                   <p className="text-xs text-[#525866]">Reservas (Total / Dom.)</p>
@@ -493,10 +576,10 @@ export function WorkspaceDashboard({
               <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-display font-semibold text-[#121316]">
-                    Control Comercial: Pagos, Comisiones, Planes y Bonificaciones
+                    Control Comercial: Pagos, Comisiones y Bonificaciones
                   </p>
                   <p className="text-xs text-[#525866] mt-0.5">
-                    {superData.plans?.length || 0} planes · {superData.commissions?.length || 0} reglas de comisión ·{' '}
+                    {superData.commissions?.length || 0} reglas de comisión ·{' '}
                     {(superData.bonuses || []).filter((b) => b.is_active === 1).length} bonos activos en barberías.
                   </p>
                 </div>
@@ -505,7 +588,6 @@ export function WorkspaceDashboard({
                     [
                       { tab: 'payments', label: 'Pagos y Balances' },
                       { tab: 'commissions', label: 'Comisiones' },
-                      { tab: 'plans', label: 'Planes' },
                       { tab: 'bonuses', label: 'Bonificaciones a Barberías' },
                     ] as const
                   ).map((btn) => (
@@ -534,11 +616,9 @@ export function WorkspaceDashboard({
               finance={superData.finance}
               payments={superData.payments || []}
               commissions={superData.commissions || []}
-              plans={superData.plans || []}
               bonuses={superData.bonuses || []}
               shopBalances={superData.shopBalances || []}
               barbershops={superData.barbershops}
-              stripeConfigured={Boolean(superData.envStatus?.find((e) => e.key === 'STRIPE_SECRET_KEY')?.configured)}
               onReload={loadWorkspaceData}
               notifyOk={notifyOk}
               setErrorMsg={setErrorMsg}
@@ -547,6 +627,244 @@ export function WorkspaceDashboard({
 
           {section === 'super_tenants' && superData && (
             <div className="space-y-6">
+              {/* 1. Solicitudes pendientes de aprobación */}
+              <div className="bg-white border border-[#E6E5E1] rounded-xl overflow-hidden">
+                <div className="px-5 py-4 border-b border-[#E6E5E1] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-semibold text-[#121316]">
+                      Solicitudes Pendientes de Aprobación ({superData.pendingApprovals?.length || 0})
+                    </h2>
+                    <p className="text-xs text-[#525866]">
+                      Las barberías y barberos a domicilio registrados quedan en espera hasta que verifiques su teléfono y apruebes su acceso.
+                    </p>
+                  </div>
+                </div>
+                {!superData.pendingApprovals || superData.pendingApprovals.length === 0 ? (
+                  <p className="p-5 text-xs text-[#525866]">No hay solicitudes pendientes de revisión.</p>
+                ) : (
+                  <div className="divide-y divide-[#F0EFEA]">
+                    {superData.pendingApprovals.map((pa) => (
+                      <div key={pa.user_id} className="p-4 flex flex-wrap items-center justify-between gap-4 text-xs">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2 py-0.5 bg-[#FAF7F2] border border-[#E8DFD1] text-[#9A6B2F] rounded font-semibold">
+                              {pa.role === 'barbershop_admin' ? 'Barbería' : 'Peluquero a domicilio'}
+                            </span>
+                            <span className="font-semibold text-sm text-[#121316]">
+                              {pa.shop_name || pa.full_name}
+                            </span>
+                            {pa.shop_name && <span className="text-[#525866]">· Titular: {pa.full_name}</span>}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-4 text-[#525866]">
+                            <span className="inline-flex items-center gap-1 font-mono-num font-semibold text-[#121316]">
+                              <Phone className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                              {pa.phone || 'Sin teléfono'}
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <Mail className="w-3.5 h-3.5" /> {pa.email}
+                            </span>
+                            <span>
+                              {pa.shop_city || pa.pro_city || pa.default_city || 'España'}
+                              {pa.shop_address ? ` · ${pa.shop_address}` : ''}
+                            </span>
+                            <span className="font-mono-num">
+                              {new Date(pa.created_at).toLocaleDateString(intlLocale)}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={approvalBusyId === pa.user_id}
+                            onClick={() => handleApprovalAction(pa.user_id, 'approve')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#15803D] text-white font-medium rounded-lg hover:bg-[#166534] disabled:opacity-50 cursor-pointer"
+                          >
+                            <Check className="w-3.5 h-3.5" /> Aprobar acceso
+                          </button>
+                          <button
+                            type="button"
+                            disabled={approvalBusyId === pa.user_id}
+                            onClick={() => handleApprovalAction(pa.user_id, 'reject')}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-200 text-[#DC2626] font-medium rounded-lg hover:bg-red-50 disabled:opacity-50 cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" /> Rechazar
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Alta remota directa por el administrador */}
+              <form onSubmit={handleRemoteOnboarding} className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-4 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-semibold text-sm text-[#121316] flex items-center gap-2">
+                      <UserPlus className="w-4 h-4 text-[#9A6B2F]" /> Dar de alta Barbería o Peluquero a distancia
+                    </h2>
+                    <p className="text-[#525866] mt-0.5">
+                      Crea y activa directamente negocios o peluqueros a domicilio con su teléfono de contacto y métodos de pago permitidos.
+                    </p>
+                  </div>
+                  <div className="flex p-1 bg-[#F3F2EF] rounded-lg">
+                    <button
+                      type="button"
+                      onClick={() => setObRole('barbershop_admin')}
+                      className={`px-3 py-1.5 font-medium rounded-md cursor-pointer ${
+                        obRole === 'barbershop_admin' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
+                      }`}
+                    >
+                      Barbería con local
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setObRole('independent_pro')}
+                      className={`px-3 py-1.5 font-medium rounded-md cursor-pointer ${
+                        obRole === 'independent_pro' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
+                      }`}
+                    >
+                      Peluquero a domicilio
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[#525866] mb-1">Nombre completo del titular *</label>
+                    <input
+                      type="text"
+                      required
+                      value={obFullName}
+                      onChange={(e) => setObFullName(e.target.value)}
+                      placeholder="Ej. Carlos Martín"
+                      className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#525866] mb-1">Correo electrónico *</label>
+                    <input
+                      type="email"
+                      required
+                      value={obEmail}
+                      onChange={(e) => setObEmail(e.target.value)}
+                      placeholder="negocio@ejemplo.com"
+                      className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#525866] mb-1">Contraseña inicial *</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={obPassword}
+                      onChange={(e) => setObPassword(e.target.value)}
+                      placeholder="Mínimo 6 caracteres"
+                      className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#525866] mb-1">Teléfono de contacto *</label>
+                    <input
+                      type="tel"
+                      required
+                      value={obPhone}
+                      onChange={(e) => setObPhone(e.target.value)}
+                      placeholder="+34 600 000 000"
+                      className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[#525866] mb-1">Ciudad *</label>
+                    <input
+                      type="text"
+                      required
+                      value={obCity}
+                      onChange={(e) => setObCity(e.target.value)}
+                      placeholder="Madrid"
+                      className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg"
+                    />
+                  </div>
+                  {obRole === 'barbershop_admin' && (
+                    <div>
+                      <label className="block text-[#525866] mb-1">Nombre de la barbería *</label>
+                      <input
+                        type="text"
+                        required
+                        value={obShopName}
+                        onChange={(e) => setObShopName(e.target.value)}
+                        placeholder="Barber Club Central"
+                        className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {obRole === 'barbershop_admin' && (
+                  <div className="grid sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[#525866] mb-1">Dirección del establecimiento *</label>
+                      <input
+                        type="text"
+                        required
+                        value={obAddressLine}
+                        onChange={(e) => setObAddressLine(e.target.value)}
+                        placeholder="Calle Gran Vía, 45"
+                        className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[#525866] mb-1">Código postal</label>
+                      <input
+                        type="text"
+                        value={obPostalCode}
+                        onChange={(e) => setObPostalCode(e.target.value)}
+                        className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num"
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#F0EFEA]">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="font-medium text-[#121316]">Métodos de pago en local:</span>
+                    {(
+                      [
+                        { code: 'cash', label: 'Efectivo' },
+                        { code: 'card', label: 'Tarjeta' },
+                        { code: 'bizum', label: 'Bizum' },
+                      ] as const
+                    ).map((m) => {
+                      const checked = obMethods.includes(m.code);
+                      return (
+                        <label key={m.code} className="inline-flex items-center gap-1.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              if (e.target.checked) {
+                                setObMethods((prev) => Array.from(new Set([...prev, m.code])));
+                              } else {
+                                setObMethods((prev) => (prev.length > 1 ? prev.filter((x) => x !== m.code) : prev));
+                              }
+                            }}
+                          />
+                          <span>{m.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={obSubmitting}
+                    className="px-4 py-2 bg-[#121316] text-white font-medium rounded-lg hover:bg-[#272A30] disabled:opacity-50 cursor-pointer"
+                  >
+                    {obSubmitting ? 'Creando...' : 'Dar de alta y activar'}
+                  </button>
+                </div>
+              </form>
+
               <AdminInvitationsCard
                 invitations={superData.invitations || []}
                 intlLocale={intlLocale}
@@ -579,7 +897,7 @@ export function WorkspaceDashboard({
                           <div>
                             <p className="font-semibold text-[#121316]">{s.name}</p>
                             <p className="text-[#525866]">
-                              Plan {s.plan_code.toUpperCase()} · Estado:{' '}
+                              Estado:{' '}
                               <span className={s.status === 'active' ? 'text-[#15803D] font-medium' : 'text-[#DC2626] font-medium'}>
                                 {s.status === 'active' ? 'Activo' : 'Suspendido'}
                               </span>{' '}
@@ -730,7 +1048,7 @@ export function WorkspaceDashboard({
             <div className="space-y-6">
               <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h2 className="font-display font-semibold text-[#121316]">Reglas de Comisiones, Planes y Bonos</h2>
+                  <h2 className="font-display font-semibold text-[#121316]">Reglas de Comisiones y Bonos</h2>
                   <p className="text-xs text-[#525866]">
                     Edita los porcentajes globales, reglas personalizadas por barbería o bonificaciones desde el módulo comercial.
                   </p>

@@ -27,9 +27,12 @@ interface RegMfaSetup {
 }
 
 interface RegMfaRecovery {
-  token: string;
+  token?: string;
   user: AuthUser;
   recoveryCodes: string[];
+  pendingApproval?: boolean;
+  emailSent?: boolean;
+  emailError?: string | null;
 }
 
 export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSuccess }: AuthModalProps) {
@@ -159,19 +162,26 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
     setError('');
     setLoading(true);
     try {
-      const res = await apiFetch<{ token: string; user: AuthUser; recoveryCodes: string[] }>(
-        '/auth/register/verify-mfa',
-        {
-          method: 'POST',
-          body: JSON.stringify({ regTicket: regSetup.regTicket, code: regMfaCode.trim() }),
-        }
-      );
+      const res = await apiFetch<{
+        token?: string;
+        user: AuthUser;
+        recoveryCodes: string[];
+        pendingApproval?: boolean;
+        emailSent?: boolean;
+        emailError?: string | null;
+      }>('/auth/register/verify-mfa', {
+        method: 'POST',
+        body: JSON.stringify({ regTicket: regSetup.regTicket, code: regMfaCode.trim() }),
+      });
       setRegSetup(null);
       setRegMfaCode('');
       setRegRecovery({
         token: res.token,
         user: res.user,
         recoveryCodes: res.recoveryCodes || [],
+        pendingApproval: Boolean(res.pendingApproval),
+        emailSent: Boolean(res.emailSent),
+        emailError: res.emailError || null,
       });
     } catch (err) {
       setError((err as Error).message);
@@ -182,9 +192,14 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
 
   const handleCompleteRegRecovery = () => {
     if (!regRecovery) return;
-    const { token, user } = regRecovery;
-    setAuthToken(token);
+    const { token, user, pendingApproval } = regRecovery;
     setRegRecovery(null);
+    if (pendingApproval || !token) {
+      setMode('login');
+      onClose();
+      return;
+    }
+    setAuthToken(token);
     onSuccess(user);
     onClose();
   };
@@ -294,6 +309,12 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
         onSuccess(res.user);
         onClose();
       } else if (mode === 'register') {
+        const needsPhone = role === 'barbershop_admin' || role === 'independent_pro';
+        if (needsPhone && phone.replace(/\D/g, '').length < 6) {
+          setError(t('auth.phoneMissingErr'));
+          setLoading(false);
+          return;
+        }
         const res = await apiFetch<{
           mfaSetupRequired?: boolean;
           regTicket?: string;
@@ -411,6 +432,23 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
           </form>
         ) : regRecovery ? (
           <div className="p-6 space-y-4">
+            {regRecovery.pendingApproval && (
+              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1.5">
+                <p className="font-semibold text-sm text-[#121316]">{t('auth.pendingTitle')}</p>
+                <p>{t('auth.pendingDesc')}</p>
+                {regRecovery.emailSent ? (
+                  <p className="text-[#15803D] font-medium flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
+                    {t('auth.pendingEmailSent', { email: regRecovery.user.email })}
+                  </p>
+                ) : (
+                  regRecovery.emailError && (
+                    <p className="text-[11px] text-amber-800">{regRecovery.emailError}</p>
+                  )
+                )}
+              </div>
+            )}
+
             <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
               <ShieldCheck className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
               <span>{t('auth.regRecoveryHint')}</span>
@@ -450,7 +488,7 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
               onClick={handleCompleteRegRecovery}
               className="w-full py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors cursor-pointer"
             >
-              {t('auth.regContinueBtn')}
+              {regRecovery.pendingApproval ? t('auth.pendingCloseBtn') : t('auth.regContinueBtn')}
             </button>
           </div>
         ) : regSetup ? (
@@ -752,9 +790,14 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
               {mode === 'register' && (
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.phone')}</label>
+                    <label className="block text-xs font-medium text-[#525866] mb-1">
+                      {role === 'barbershop_admin' || role === 'independent_pro'
+                        ? t('auth.phoneRequired')
+                        : t('auth.phone')}
+                    </label>
                     <input
                       type="tel"
+                      required={role === 'barbershop_admin' || role === 'independent_pro'}
                       value={phone}
                       onChange={(e) => setPhone(e.target.value)}
                       placeholder="+34 600 000 000"

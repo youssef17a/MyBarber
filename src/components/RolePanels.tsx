@@ -20,6 +20,7 @@ import {
   BookingRow,
   ChatLaunchTarget,
   ClientWaitlistEntry,
+  PaymentMethodCode,
   PaymentRecord,
   PortfolioItem,
   PromotionItem,
@@ -624,7 +625,7 @@ export function ClientWorkspacePanels({
       <div className="space-y-6">
         <div className="grid sm:grid-cols-3 gap-4">
           <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
-            <p className="text-xs text-[#525866]">Total abonado online</p>
+            <p className="text-xs text-[#525866]">Pagos registrados</p>
             <p className="font-mono-num text-2xl font-bold text-[#121316] mt-1">{formatEur(totalPaidCents)}</p>
           </div>
           <div className="p-4 bg-white border border-[#E6E5E1] rounded-xl">
@@ -642,7 +643,9 @@ export function ClientWorkspacePanels({
             <h2 className="font-display font-semibold text-[#121316]">Historial de Pagos y Recibos</h2>
           </div>
           {payments.length === 0 ? (
-            <p className="p-6 text-xs text-[#525866] text-center">No has realizado pagos online todavía.</p>
+            <p className="p-6 text-xs text-[#525866] text-center">
+              Sin cobros online registrados. Las citas se abonan presencialmente (Efectivo, Tarjeta o Bizum) al acudir al servicio.
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
@@ -892,6 +895,14 @@ export function ProWorkspacePanels({
       return '';
     }
   });
+  const parseProMethods = (raw: unknown): PaymentMethodCode[] => {
+    if (Array.isArray(raw)) {
+      const valid = raw.filter((m): m is PaymentMethodCode => m === 'cash' || m === 'card' || m === 'bizum');
+      if (valid.length > 0) return valid;
+    }
+    return ['cash', 'card', 'bizum'];
+  };
+
   const [homeEnabled, setHomeEnabled] = useState(Boolean(proData.pro.home_service_enabled));
   const [homeCity, setHomeCity] = useState(String(proData.pro.home_base_city || 'Madrid'));
   const [homeRadius, setHomeRadius] = useState(Number(proData.pro.max_radius_km || 12));
@@ -903,6 +914,9 @@ export function ProWorkspacePanels({
       return '';
     }
   });
+  const [acceptedMethods, setAcceptedMethods] = useState<PaymentMethodCode[]>(() =>
+    parseProMethods(proData.pro.accepted_payment_methods)
+  );
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   // Services state
@@ -950,6 +964,7 @@ export function ProWorkspacePanels({
     setHomeCity(String(proData.pro.home_base_city || 'Madrid'));
     setHomeRadius(Number(proData.pro.max_radius_km || 12));
     setHomeFeeEur(String(Number(proData.pro.travel_fee_cents || 800) / 100));
+    setAcceptedMethods(parseProMethods(proData.pro.accepted_payment_methods));
     setSchedDays(
       WEEKDAYS_PRO.map((w) => {
         const m = proData.schedules.find((s) => s.weekday === w.weekday);
@@ -1333,6 +1348,10 @@ export function ProWorkspacePanels({
 
     const saveProProfile = async (e: FormEvent) => {
       e.preventDefault();
+      if (acceptedMethods.length === 0) {
+        setErrorMsg('Selecciona al menos un método de pago presencial.');
+        return;
+      }
       try {
         await apiFetch('/pro/profile', {
           method: 'PATCH',
@@ -1346,9 +1365,10 @@ export function ProWorkspacePanels({
             maxRadiusKm: Number(homeRadius),
             travelFeeCents: Math.round(Number(homeFeeEur) * 100),
             coverageZones: homeZonesStr,
+            acceptedPaymentMethods: acceptedMethods,
           }),
         });
-        notifyOk('Perfil profesional y cobertura guardados.');
+        notifyOk('Perfil profesional, cobertura y métodos de pago guardados.');
         await onReload();
       } catch (err) {
         setErrorMsg((err as Error).message);
@@ -1466,8 +1486,46 @@ export function ProWorkspacePanels({
             )}
           </div>
 
+          <div className="pt-3 border-t border-[#F0EFEA] space-y-2">
+            <label className="block font-semibold text-[#121316]">
+              Métodos de pago presenciales aceptados
+            </label>
+            <div className="flex flex-wrap gap-3">
+              {(
+                [
+                  { code: 'cash', label: 'Efectivo' },
+                  { code: 'card', label: 'Tarjeta (datáfono)' },
+                  { code: 'bizum', label: 'Bizum' },
+                ] as const
+              ).map((item) => {
+                const checked = acceptedMethods.includes(item.code);
+                return (
+                  <label
+                    key={item.code}
+                    className={`inline-flex items-center gap-2 px-3 py-2 rounded-lg border cursor-pointer ${
+                      checked ? 'border-[#121316] bg-[#FAF7F2] text-[#121316] font-medium' : 'border-[#D8D7D2] text-[#525866]'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setAcceptedMethods((prev) => Array.from(new Set([...prev, item.code])));
+                        } else {
+                          setAcceptedMethods((prev) => (prev.length > 1 ? prev.filter((m) => m !== item.code) : prev));
+                        }
+                      }}
+                    />
+                    <span>{item.label}</span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
           <button type="submit" className="px-4 py-2 bg-[#121316] text-white font-medium rounded-lg cursor-pointer">
-            Guardar perfil y cobertura
+            Guardar perfil, cobertura y pagos
           </button>
         </form>
 

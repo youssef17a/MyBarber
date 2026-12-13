@@ -22,6 +22,7 @@ export function initDatabase(): void {
       avatar_url TEXT,
       role TEXT NOT NULL, -- superadmin, barbershop_admin, barber, independent_pro, client
       is_active INTEGER NOT NULL DEFAULT 1,
+      approval_status TEXT NOT NULL DEFAULT 'approved', -- approved, pending, rejected
       loyalty_points INTEGER NOT NULL DEFAULT 0,
       preferred_cut_notes TEXT DEFAULT '',
       default_city TEXT DEFAULT 'Madrid',
@@ -58,6 +59,8 @@ export function initDatabase(): void {
       subscription_status TEXT NOT NULL DEFAULT 'active',
       stripe_account_id TEXT,
       stripe_connected INTEGER NOT NULL DEFAULT 0,
+      accepted_payment_methods_json TEXT NOT NULL DEFAULT '["cash","card","bizum"]',
+      approval_status TEXT NOT NULL DEFAULT 'approved', -- approved, pending, rejected
       status TEXT NOT NULL DEFAULT 'active', -- active, suspended
       rating_avg REAL NOT NULL DEFAULT 0,
       rating_count INTEGER NOT NULL DEFAULT 0,
@@ -101,6 +104,8 @@ export function initDatabase(): void {
       min_advance_minutes INTEGER NOT NULL DEFAULT 60,
       coverage_zones_json TEXT NOT NULL DEFAULT '[]',
       stripe_connected INTEGER NOT NULL DEFAULT 0,
+      accepted_payment_methods_json TEXT NOT NULL DEFAULT '["cash","card","bizum"]',
+      approval_status TEXT NOT NULL DEFAULT 'approved', -- approved, pending, rejected
       rating_avg REAL NOT NULL DEFAULT 0,
       rating_count INTEGER NOT NULL DEFAULT 0,
       completed_services_count INTEGER NOT NULL DEFAULT 0,
@@ -193,8 +198,9 @@ export function initDatabase(): void {
       commission_percent REAL NOT NULL DEFAULT 0,
       platform_fee_cents INTEGER NOT NULL DEFAULT 0,
       seller_net_cents INTEGER NOT NULL DEFAULT 0,
-      payment_mode TEXT NOT NULL, -- online_full, deposit, in_shop, home_prepaid
-      payment_status TEXT NOT NULL DEFAULT 'paid', -- unpaid, deposit_paid, paid, refunded
+      payment_mode TEXT NOT NULL, -- in_shop (legacy: online_full, deposit, home_prepaid)
+      payment_method TEXT DEFAULT 'cash', -- cash, card, bizum
+      payment_status TEXT NOT NULL DEFAULT 'unpaid', -- unpaid, deposit_paid, paid, refunded
       coupon_code TEXT,
       client_notes TEXT,
       created_at TEXT NOT NULL
@@ -453,10 +459,21 @@ export function initDatabase(): void {
     );
   `);
 
-  try {
-    db.exec(`ALTER TABLE pending_registrations ADD COLUMN invite_token TEXT DEFAULT ''`);
-  } catch {
-    // Column already exists
+  const safeAlterStatements = [
+    `ALTER TABLE pending_registrations ADD COLUMN invite_token TEXT DEFAULT ''`,
+    `ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'`,
+    `ALTER TABLE barbershops ADD COLUMN accepted_payment_methods_json TEXT NOT NULL DEFAULT '["cash","card","bizum"]'`,
+    `ALTER TABLE barbershops ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'`,
+    `ALTER TABLE professionals ADD COLUMN accepted_payment_methods_json TEXT NOT NULL DEFAULT '["cash","card","bizum"]'`,
+    `ALTER TABLE professionals ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'`,
+    `ALTER TABLE bookings ADD COLUMN payment_method TEXT DEFAULT 'cash'`,
+  ];
+  for (const stmt of safeAlterStatements) {
+    try {
+      db.exec(stmt);
+    } catch {
+      // Column already exists
+    }
   }
 
   const tplNow = new Date().toISOString();

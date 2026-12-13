@@ -8,7 +8,6 @@ export type AppRoute =
   | { view: 'home' }
   | { view: 'explore'; modality?: 'all' | 'shop' | 'home' }
   | { view: 'portfolio' }
-  | { view: 'plans' }
   | { view: 'api-docs' }
   | { view: 'shop'; slug: string }
   | { view: 'pro'; slug: string }
@@ -83,13 +82,6 @@ export function Navbar({
             className={linkClass(route.view === 'portfolio')}
           >
             {t('nav.portfolio')}
-          </button>
-          <button
-            type="button"
-            onClick={() => handleNav({ view: 'plans' })}
-            className={linkClass(route.view === 'plans')}
-          >
-            {t('nav.plans')}
           </button>
           {user?.role === 'superadmin' && (
             <button
@@ -199,9 +191,6 @@ export function Navbar({
           </button>
           <button type="button" onClick={() => handleNav({ view: 'portfolio' })} className="text-left py-2 text-sm font-medium text-[#121316]">
             {t('nav.portfolioMobile')}
-          </button>
-          <button type="button" onClick={() => handleNav({ view: 'plans' })} className="text-left py-2 text-sm font-medium text-[#121316]">
-            {t('nav.plansMobile')}
           </button>
           {user?.role === 'superadmin' && (
             <button

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Star, MapPin, ShieldCheck, Globe, MessageSquare } from 'lucide-react';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { ChatLaunchTarget, PortfolioItem, ReviewItem, ServiceItem } from '../types';
+import { ChatLaunchTarget, PaymentMethodCode, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 
@@ -34,6 +34,7 @@ interface ProDetailPayload {
     rating_count: number;
     completed_services_count: number;
     badges_json: string;
+    accepted_payment_methods?: PaymentMethodCode[];
   };
   affiliations: Array<{
     barbershop_id: string;
@@ -101,6 +102,7 @@ export function ProDetailView({ slug, onNavigate, onBook, onStartChat }: ProDeta
       professionalName: pro.display_name,
       supportsShop: pro.work_mode !== 'home',
       supportsHome: Boolean(pro.home_service_enabled),
+      acceptedPaymentMethods: pro.accepted_payment_methods,
       services,
       preselectedServiceId: svcId,
     });
@@ -142,6 +144,17 @@ export function ProDetailView({ slug, onNavigate, onBook, onStartChat }: ProDeta
                 Insignias: {badges.join(' · ')}
               </p>
             )}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-[#525866]">
+              <span className="font-medium text-[#121316]">{t('pay.acceptedMethods')}:</span>
+              {(pro.accepted_payment_methods && pro.accepted_payment_methods.length > 0
+                ? pro.accepted_payment_methods
+                : (['cash', 'card', 'bizum'] as PaymentMethodCode[])
+              ).map((m) => (
+                <span key={m} className="px-2 py-0.5 bg-[#F8F8F7] border border-[#E6E5E1] rounded font-medium text-[#121316]">
+                  {t(`pay.${m}`)}
+                </span>
+              ))}
+            </div>
           </div>
         </div>
 

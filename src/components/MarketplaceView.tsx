@@ -387,6 +387,14 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                           <span className="font-mono-num font-medium text-[#121316]">{formatEur(shop.min_price_cents)}</span>
                         </p>
                         <p className="text-sm text-[#525866] line-clamp-2 pt-1">{shop.description}</p>
+                        {shop.accepted_payment_methods && shop.accepted_payment_methods.length > 0 && (
+                          <p className="text-[11px] text-[#525866] pt-0.5">
+                            {t('pay.acceptedMethods')}:{' '}
+                            <span className="font-medium text-[#121316]">
+                              {shop.accepted_payment_methods.map((m) => t(`pay.${m}`)).join(' · ')}
+                            </span>
+                          </p>
+                        )}
                       </div>
 
                       <div className="pt-3 border-t border-[#F0EFEA] flex items-center justify-between gap-3">
@@ -477,6 +485,11 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                       {pro.next_slot_label && (
                         <p className="text-[#15803D] font-medium font-mono-num">{t('mkt.nextSlot')} {pro.next_slot_label}</p>
                       )}
+                      {pro.accepted_payment_methods && pro.accepted_payment_methods.length > 0 && (
+                        <p className="text-[11px] text-[#525866]">
+                          {pro.accepted_payment_methods.map((m) => t(`pay.${m}`)).join(' · ')}
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -500,6 +513,7 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                           professionalName: pro.display_name,
                           supportsShop: pro.work_mode !== 'home',
                           supportsHome: Boolean(pro.home_service_enabled),
+                          acceptedPaymentMethods: pro.accepted_payment_methods,
                           services: pro.services,
                         })
                       }

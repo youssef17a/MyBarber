@@ -1,4 +1,5 @@
 export type UserRole = 'superadmin' | 'barbershop_admin' | 'barber' | 'independent_pro' | 'client';
+export type PaymentMethodCode = 'cash' | 'card' | 'bizum';
 
 export interface AuthUser {
   id: string;
@@ -7,6 +8,7 @@ export interface AuthUser {
   phone?: string;
   avatarUrl?: string | null;
   role: UserRole;
+  approvalStatus?: 'approved' | 'pending' | 'rejected';
   loyaltyPoints: number;
   preferredCutNotes?: string;
   defaultCity?: string;
@@ -69,6 +71,7 @@ export interface BarbershopCard {
   min_price_cents: number;
   branch_count: number;
   pro_count: number;
+  accepted_payment_methods?: PaymentMethodCode[];
   services: ServiceItem[];
 }
 
@@ -101,6 +104,7 @@ export interface ProfessionalCard {
   barbershop_name: string | null;
   barbershop_slug: string | null;
   min_price_cents: number;
+  accepted_payment_methods?: PaymentMethodCode[];
   services: ServiceItem[];
   next_slot_label: string | null;
   available_in_window: boolean;
@@ -158,6 +162,7 @@ export interface BookingRow {
   platform_fee_cents: number;
   seller_net_cents: number;
   payment_mode: string;
+  payment_method?: PaymentMethodCode | string | null;
   payment_status: string;
   client_notes: string | null;
   client_cut_notes?: string | null;
@@ -206,6 +211,23 @@ export interface BarbershopBonus {
   expires_at: string | null;
   is_active: number;
   created_at: string;
+}
+
+export interface PendingApprovalRow {
+  user_id: string;
+  email: string;
+  full_name: string;
+  phone: string | null;
+  role: 'barbershop_admin' | 'independent_pro' | string;
+  default_city: string | null;
+  approval_status: string;
+  created_at: string;
+  shop_id: string | null;
+  shop_name: string | null;
+  shop_city: string | null;
+  shop_address: string | null;
+  pro_id: string | null;
+  pro_city: string | null;
 }
 
 export interface ShopBalanceRow {

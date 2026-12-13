@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { X, CheckCircle2, MapPin, Clock, AlertCircle } from 'lucide-react';
-import { AuthUser, ServiceItem } from '../types';
+import { X, CheckCircle2, MapPin, Clock, AlertCircle, Banknote, CreditCard, Smartphone } from 'lucide-react';
+import { AuthUser, PaymentMethodCode, ServiceItem } from '../types';
 import { apiFetch, formatEur, toLocalDateStr } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -13,6 +13,7 @@ export interface BookingTarget {
   professionalName: string;
   supportsShop: boolean;
   supportsHome: boolean;
+  acceptedPaymentMethods?: PaymentMethodCode[];
   services: ServiceItem[];
   preselectedServiceId?: string;
 }
@@ -50,7 +51,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
   } | null>(null);
   const [slots, setSlots] = useState<SlotOption[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<SlotOption | null>(null);
-  const [paymentMode, setPaymentMode] = useState('online_full');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethodCode>('cash');
   const [couponCode, setCouponCode] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<{ couponCode: string; title: string; discountPercent: number } | null>(null);
   const [promoMsg, setPromoMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -62,11 +63,20 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
   const [error, setError] = useState('');
   const [confirmedCode, setConfirmedCode] = useState<string | null>(null);
 
+  const allowedPaymentMethods: PaymentMethodCode[] =
+    target?.acceptedPaymentMethods && target.acceptedPaymentMethods.length > 0
+      ? target.acceptedPaymentMethods
+      : ['cash', 'card', 'bizum'];
+
   useEffect(() => {
     if (!target) return;
     const initialMod = target.supportsShop ? 'shop' : 'home';
     setModality(initialMod);
-    setPaymentMode(initialMod === 'home' ? 'home_prepaid' : 'online_full');
+    const methods =
+      target.acceptedPaymentMethods && target.acceptedPaymentMethods.length > 0
+        ? target.acceptedPaymentMethods
+        : (['cash', 'card', 'bizum'] as PaymentMethodCode[]);
+    setPaymentMethod(methods[0] || 'cash');
     setServiceId(target.preselectedServiceId || target.services[0]?.id || '');
     setSelectedSlot(null);
     setHomeQuote(null);
@@ -172,7 +182,8 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
           modality,
           startIso: selectedSlot.startIso,
           homeAddress: modality === 'home' ? homeAddress : undefined,
-          paymentMode,
+          paymentMode: 'in_shop',
+          paymentMethod,
           couponCode: couponCode.trim() || undefined,
           clientNotes: clientNotes.trim() || undefined,
         }),
@@ -247,7 +258,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                 <div className="grid grid-cols-2 gap-2 p-1 bg-[#F3F2EF] rounded-lg">
                   <button
                     type="button"
-                    onClick={() => { setModality('shop'); setPaymentMode('online_full'); }}
+                    onClick={() => setModality('shop')}
                     className={`py-2 text-xs font-medium rounded-md transition-colors ${
                       modality === 'shop' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
                     }`}
@@ -256,7 +267,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                   </button>
                   <button
                     type="button"
-                    onClick={() => { setModality('home'); setPaymentMode('home_prepaid'); }}
+                    onClick={() => setModality('home')}
                     className={`py-2 text-xs font-medium rounded-md transition-colors ${
                       modality === 'home' ? 'bg-white text-[#121316] shadow-xs' : 'text-[#525866]'
                     }`}
@@ -382,25 +393,30 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
             {/* Payment & Coupon */}
             <div className="grid sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium text-[#525866] mb-1">{t('book.paymentMode')}</label>
-                <select
-                  value={paymentMode}
-                  onChange={(e) => setPaymentMode(e.target.value)}
-                  className="w-full px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
-                >
-                  {modality === 'home' ? (
-                    <>
-                      <option value="home_prepaid">{t('book.payHomePrepaid')}</option>
-                      <option value="deposit">{t('book.payDeposit')}</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="online_full">{t('book.payOnlineFull')}</option>
-                      <option value="deposit">{t('book.payDeposit')}</option>
-                      <option value="in_shop">{t('book.payInShop')}</option>
-                    </>
-                  )}
-                </select>
+                <label className="block text-xs font-medium text-[#525866] mb-1.5">{t('book.paymentMode')}</label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {allowedPaymentMethods.map((method) => {
+                    const active = paymentMethod === method;
+                    return (
+                      <button
+                        key={method}
+                        type="button"
+                        onClick={() => setPaymentMethod(method)}
+                        className={`inline-flex items-center justify-center gap-1.5 py-2 px-2 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                          active
+                            ? 'bg-[#121316] text-white border-[#121316]'
+                            : 'bg-white text-[#525866] border-[#D8D7D2] hover:border-[#121316]'
+                        }`}
+                      >
+                        {method === 'cash' && <Banknote className="w-3.5 h-3.5 shrink-0" />}
+                        {method === 'card' && <CreditCard className="w-3.5 h-3.5 shrink-0" />}
+                        {method === 'bizum' && <Smartphone className="w-3.5 h-3.5 shrink-0" />}
+                        <span>{t(`pay.${method}`)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <p className="text-[11px] text-[#525866] mt-1.5">{t('pay.inPersonNote')}</p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#525866] mb-1">{t('book.promoLabel')}</label>

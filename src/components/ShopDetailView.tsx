@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair, MessageSquare } from 'lucide-react';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { useI18n } from '../lib/i18n';
-import { ChatLaunchTarget, PortfolioItem, ReviewItem, ServiceItem } from '../types';
+import { ChatLaunchTarget, PaymentMethodCode, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 
@@ -25,6 +25,7 @@ interface ShopDetailPayload {
     instagram: string | null;
     rating_avg: number;
     rating_count: number;
+    accepted_payment_methods?: PaymentMethodCode[];
   };
   branches: Array<{
     id: string;
@@ -99,6 +100,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
       professionalName: targetPro.display_name,
       supportsShop: true,
       supportsHome: Boolean(targetPro.home_service_enabled),
+      acceptedPaymentMethods: shop.accepted_payment_methods,
       services,
       preselectedServiceId: svcId,
     });
@@ -144,6 +146,17 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                   <MessageSquare className="w-3.5 h-3.5" /> {t('shop.chatShop')}
                 </button>
               )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-[#525866]">
+              <span className="font-medium text-[#121316]">{t('pay.acceptedMethods')}:</span>
+              {(shop.accepted_payment_methods && shop.accepted_payment_methods.length > 0
+                ? shop.accepted_payment_methods
+                : (['cash', 'card', 'bizum'] as PaymentMethodCode[])
+              ).map((m) => (
+                <span key={m} className="px-2 py-0.5 bg-[#F8F8F7] border border-[#E6E5E1] rounded font-medium text-[#121316]">
+                  {t(`pay.${m}`)}
+                </span>
+              ))}
             </div>
           </div>
 

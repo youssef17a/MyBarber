@@ -7,7 +7,6 @@ import { MarketplaceView } from './components/MarketplaceView';
 import { ShopDetailView } from './components/ShopDetailView';
 import { ProDetailView } from './components/ProDetailView';
 import { PortfolioView } from './components/PortfolioView';
-import { PlansView } from './components/PlansView';
 import { ApiDocsView } from './components/ApiDocsView';
 import { WorkspaceDashboard } from './components/WorkspaceDashboard';
 import { apiFetch } from './lib/api';
@@ -123,8 +122,6 @@ export default function App() {
           />
         )}
 
-        {route.view === 'plans' && <PlansView onOpenAuth={() => setAuthOpen(true)} />}
-
         {route.view === 'api-docs' && user?.role === 'superadmin' && <ApiDocsView />}
 
         {route.view === 'dashboard' && user && (
@@ -154,9 +151,6 @@ export default function App() {
             </button>
             <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'home' })} className="hover:text-[#121316] cursor-pointer">
               {t('footer.home')}
-            </button>
-            <button type="button" onClick={() => setRoute({ view: 'plans' })} className="hover:text-[#121316] cursor-pointer">
-              {t('footer.business')}
             </button>
             {user?.role === 'superadmin' && (
               <button type="button" onClick={openSuperadminServerCenter} className="hover:text-[#121316] cursor-pointer">

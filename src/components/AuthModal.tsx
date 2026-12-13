@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { X, ShieldCheck, KeyRound, ArrowLeft, Copy, Download, Check } from 'lucide-react';
+import { X, ShieldCheck, KeyRound, ArrowLeft, Copy, Download, Check, Mail } from 'lucide-react';
 import { AuthUser } from '../types';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -7,8 +7,16 @@ import { BrandIcon } from './BrandIcon';
 
 interface AuthModalProps {
   isOpen: boolean;
+  inviteToken?: string | null;
+  onClearInvite?: () => void;
   onClose: () => void;
   onSuccess: (user: AuthUser) => void;
+}
+
+interface InviteDetails {
+  email: string;
+  role: 'client' | 'independent_pro' | 'barbershop_admin';
+  customMessage?: string;
 }
 
 interface RegMfaSetup {
@@ -24,9 +32,10 @@ interface RegMfaRecovery {
   recoveryCodes: string[];
 }
 
-export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
+export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSuccess }: AuthModalProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'register' | 'claim' | 'forgot'>('login');
+  const [inviteDetails, setInviteDetails] = useState<InviteDetails | null>(null);
   const [superadminClaimed, setSuperadminClaimed] = useState<boolean>(true);
   const [hasEnvPasscode, setHasEnvPasscode] = useState<boolean>(false);
   const [email, setEmail] = useState('');
@@ -82,7 +91,30 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
         setHasEnvPasscode(Boolean(res.hasEnvPasscode));
       })
       .catch(() => {});
-  }, [isOpen]);
+
+    if (inviteToken) {
+      apiFetch<{ valid: boolean; email: string; role: InviteDetails['role']; customMessage?: string }>(
+        `/auth/invitation/${encodeURIComponent(inviteToken)}`
+      )
+        .then((inv) => {
+          if (inv.valid) {
+            setInviteDetails({ email: inv.email, role: inv.role, customMessage: inv.customMessage });
+            setEmail(inv.email);
+            setRole(inv.role);
+            setMode('register');
+            setError('');
+          }
+        })
+        .catch((err) => {
+          setInviteDetails(null);
+          setMode('register');
+          setError((err as Error).message);
+          onClearInvite?.();
+        });
+    } else {
+      setInviteDetails(null);
+    }
+  }, [isOpen, inviteToken]);
 
   if (!isOpen) return null;
 
@@ -93,6 +125,10 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
     setRegSetup(null);
     setRegMfaCode('');
     setRegRecovery(null);
+    if (nextMode !== 'register' && inviteDetails) {
+      setInviteDetails(null);
+      onClearInvite?.();
+    }
   };
 
   const handleMfaSubmit = async (e: FormEvent) => {
@@ -268,7 +304,17 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
           user?: AuthUser;
         }>('/auth/register', {
           method: 'POST',
-          body: JSON.stringify({ email, password, fullName, phone, role, shopName, city, addressLine }),
+          body: JSON.stringify({
+            email,
+            password,
+            fullName,
+            phone,
+            role,
+            shopName,
+            city,
+            addressLine,
+            inviteToken: inviteDetails && inviteToken ? inviteToken : undefined,
+          }),
         });
         if (res.mfaSetupRequired && res.regTicket && res.qrDataUrl && res.manualSecret) {
           setRegSetup({
@@ -602,6 +648,27 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                 </div>
               )}
 
+              {mode === 'register' && inviteDetails && (
+                <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] space-y-1">
+                  <div className="flex items-center gap-2 font-semibold text-[#121316]">
+                    <Mail className="w-4 h-4 text-[#9A6B2F] shrink-0" />
+                    <span>
+                      {t('auth.inviteBanner', {
+                        role:
+                          inviteDetails.role === 'barbershop_admin'
+                            ? t('auth.roleShop')
+                            : inviteDetails.role === 'independent_pro'
+                            ? t('auth.inviteHomePro')
+                            : t('auth.roleClient'),
+                      })}
+                    </span>
+                  </div>
+                  {inviteDetails.customMessage && (
+                    <p className="text-[11px] text-[#525866] pl-6">{inviteDetails.customMessage}</p>
+                  )}
+                </div>
+              )}
+
               {mode === 'register' && (
                 <div>
                   <label className="block text-xs font-medium text-[#525866] mb-1.5">{t('auth.accountType')}</label>
@@ -614,12 +681,13 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                       <button
                         key={opt.id}
                         type="button"
+                        disabled={Boolean(inviteDetails)}
                         onClick={() => setRole(opt.id as typeof role)}
                         className={`py-2 px-2 text-xs font-medium rounded-lg border transition-colors ${
                           role === opt.id
                             ? 'border-[#121316] bg-[#121316] text-white'
                             : 'border-[#E6E5E1] text-[#525866] hover:border-[#121316]'
-                        }`}
+                        } ${inviteDetails && role !== opt.id ? 'opacity-45 cursor-not-allowed' : ''}`}
                       >
                         {opt.label}
                       </button>
@@ -647,10 +715,13 @@ export function AuthModal({ isOpen, onClose, onSuccess }: AuthModalProps) {
                 <input
                   type="email"
                   required
+                  readOnly={mode === 'register' && Boolean(inviteDetails)}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="name@example.com"
-                  className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                  className={`w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316] ${
+                    mode === 'register' && inviteDetails ? 'bg-[#F8F7F4] text-[#525866]' : ''
+                  }`}
                 />
               </div>
 

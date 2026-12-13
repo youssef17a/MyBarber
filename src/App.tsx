@@ -22,6 +22,22 @@ export default function App() {
   const [pendingChatTarget, setPendingChatTarget] = useState<ChatLaunchTarget | null>(null);
   const [requestedSection, setRequestedSection] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [inviteToken, setInviteToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const tok = new URLSearchParams(window.location.search).get('invite');
+    return tok && tok.trim() ? tok.trim() : null;
+  });
+
+  useEffect(() => {
+    if (inviteToken) {
+      setAuthOpen(true);
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('invite')) {
+        url.searchParams.delete('invite');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}`);
+      }
+    }
+  }, [inviteToken]);
 
   useEffect(() => {
     if (!user) {
@@ -162,9 +178,12 @@ export default function App() {
 
       <AuthModal
         isOpen={authOpen}
+        inviteToken={inviteToken}
+        onClearInvite={() => setInviteToken(null)}
         onClose={() => setAuthOpen(false)}
         onSuccess={(u) => {
           setUser(u);
+          setInviteToken(null);
           if (pendingChatTarget) {
             setRequestedSection('messages');
             setRoute({ view: 'dashboard' });

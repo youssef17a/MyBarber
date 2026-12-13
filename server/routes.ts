@@ -8,6 +8,7 @@ import { db } from './db.ts';
 import {
   SERVER_DOMAIN,
   PUBLIC_HTTPS_PORT,
+  PUBLIC_BASE_URL,
   PORTFOLIO_UPLOADS_DIR,
   PROFILE_UPLOADS_DIR,
   getLocalDateStr,
@@ -166,6 +167,123 @@ function dispatchSmtpTemplateAsync(toEmail: string, templateCode: string, vars: 
   });
 }
 
+const INVITE_ROLE_LABELS: Record<'client' | 'barbershop_admin' | 'independent_pro', string> = {
+  client: 'Cliente',
+  barbershop_admin: 'Barbería / Peluquería',
+  independent_pro: 'Peluquero a domicilio',
+};
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function resolveInviteBaseUrl(): string {
+  const runtimeCfg = getPlatformConfig();
+  const configured = (runtimeCfg.app_url || '').trim().replace(/\/+$/, '');
+  return configured || PUBLIC_BASE_URL;
+}
+
+async function trySendInvitationEmail(params: {
+  toEmail: string;
+  role: 'client' | 'barbershop_admin' | 'independent_pro';
+  inviteUrl: string;
+  customMessage?: string;
+}): Promise<{ sent: boolean; error: string }> {
+  const cfg = db.prepare('SELECT * FROM smtp_settings WHERE id = 1').get() as
+    | {
+        host: string;
+        port: number;
+        username: string;
+        encrypted_password: string;
+        encryption: string;
+        from_address: string;
+        from_name: string;
+      }
+    | undefined;
+
+  if (!cfg || !cfg.host) {
+    return { sent: false, error: 'SMTP no configurado todavía. Puedes copiar y compartir el enlace manualmente.' };
+  }
+
+  const pass = decryptSecret(cfg.encrypted_password);
+  if (cfg.username && cfg.encrypted_password && !pass) {
+    return { sent: false, error: 'La contraseña SMTP guardada no pudo descifrarse.' };
+  }
+
+  const roleLabel = INVITE_ROLE_LABELS[params.role] || params.role;
+  const cleanMsg = (params.customMessage || '').trim();
+  const runtimeCfg = getPlatformConfig();
+  const activeDomain = runtimeCfg.server_domain || SERVER_DOMAIN;
+
+  const textBody = [
+    `Hola,`,
+    ``,
+    `Has recibido una invitación del administrador de MYBARBER (${activeDomain}) para unirte como ${roleLabel}.`,
+    ...(cleanMsg ? ['', `Mensaje del administrador: ${cleanMsg}`] : []),
+    ``,
+    `Completa tu registro con verificación MFA en este enlace:`,
+    params.inviteUrl,
+    ``,
+    `Este enlace caduca en 7 días.`,
+    `Equipo MYBARBER`,
+  ].join('\n');
+
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; color: #121316; background: #ffffff; border: 1px solid #E6E5E1; border-radius: 12px;">
+      <h2 style="margin: 0 0 12px; font-size: 20px; color: #121316;">Invitación oficial a MYBARBER</h2>
+      <p style="margin: 0 0 12px; font-size: 14px; line-height: 1.5; color: #525866;">
+        El administrador de <strong>MYBARBER</strong> te ha invitado a unirte a la plataforma como
+        <strong style="color: #121316;">${escapeHtml(roleLabel)}</strong>.
+      </p>
+      ${
+        cleanMsg
+          ? `<div style="margin: 14px 0; padding: 12px 14px; background: #FAF7F2; border: 1px solid #E8DFD1; border-radius: 8px; font-size: 13px; color: #121316;">${escapeHtml(cleanMsg)}</div>`
+          : ''
+      }
+      <p style="margin: 20px 0;">
+        <a href="${escapeHtml(params.inviteUrl)}" style="display: inline-block; padding: 12px 20px; background: #121316; color: #ffffff; text-decoration: none; border-radius: 8px; font-size: 14px; font-weight: 600;">
+          Aceptar invitación y crear cuenta
+        </a>
+      </p>
+      <p style="margin: 0 0 8px; font-size: 12px; color: #525866;">
+        Si el botón no funciona, copia este enlace en tu navegador:<br />
+        <span style="word-break: break-all; color: #121316;">${escapeHtml(params.inviteUrl)}</span>
+      </p>
+      <p style="margin: 16px 0 0; font-size: 11px; color: #8A8F99;">
+        Por seguridad, el registro incluye configuración de verificación en dos pasos (MFA). Enlace válido durante 7 días.
+      </p>
+    </div>
+  `.trim();
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.encryption === 'ssl' || cfg.port === 465,
+      requireTLS: cfg.encryption === 'tls',
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+      auth: cfg.username ? { user: cfg.username, pass } : undefined,
+    });
+    await transporter.sendMail({
+      from: `"${cfg.from_name || 'MYBARBER'}" <${cfg.from_address || cfg.username || `no-reply@${activeDomain}`}>`,
+      to: params.toEmail,
+      subject: `Invitación a MYBARBER como ${roleLabel}`,
+      text: textBody,
+      html: htmlBody,
+    });
+    return { sent: true, error: '' };
+  } catch (err) {
+    return { sent: false, error: (err as Error).message || 'No se pudo enviar el correo SMTP.' };
+  }
+}
+
 function requireAuth(req: AuthRequest, res: Response, next: NextFunction) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
@@ -312,13 +430,54 @@ export function createApiRouter() {
     });
   });
 
+  router.get('/auth/invitation/:token', (req, res) => {
+    if (!checkAuthRateLimit(`inv_lookup:${req.ip}`, 30, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Demasiadas consultas de invitación. Espera unos minutos.' });
+      return;
+    }
+    const token = String(req.params.token || '').trim();
+    if (!/^[A-Za-z0-9_-]{12,128}$/.test(token)) {
+      res.status(400).json({ error: 'Código de invitación no válido.' });
+      return;
+    }
+    const inv = db
+      .prepare('SELECT id, email, role, custom_message, status, expires_at FROM platform_invitations WHERE token = ?')
+      .get(token) as
+      | { id: string; email: string; role: string; custom_message: string; status: string; expires_at: string }
+      | undefined;
+    if (!inv) {
+      res.status(404).json({ error: 'Invitación no encontrada.' });
+      return;
+    }
+    if (inv.status === 'revoked') {
+      res.status(410).json({ error: 'Esta invitación ha sido revocada por el administrador.' });
+      return;
+    }
+    if (inv.status === 'accepted') {
+      res.status(409).json({ error: 'Esta invitación ya ha sido utilizada.' });
+      return;
+    }
+    if (inv.status === 'expired' || inv.expires_at <= new Date().toISOString()) {
+      db.prepare(`UPDATE platform_invitations SET status = 'expired' WHERE id = ? AND status = 'pending'`).run(inv.id);
+      res.status(410).json({ error: 'Esta invitación ha caducado.' });
+      return;
+    }
+    res.json({
+      valid: true,
+      email: inv.email,
+      role: inv.role,
+      customMessage: inv.custom_message || '',
+      expiresAt: inv.expires_at,
+    });
+  });
+
   router.post('/auth/register', async (req, res) => {
     if (!checkAuthRateLimit(`reg:${req.ip}`, 20, 15 * 60 * 1000)) {
       res.status(429).json({ error: 'Demasiados intentos de registro. Espera unos minutos.' });
       return;
     }
 
-    const { email, password, fullName, phone, role, shopName, city, addressLine, postalCode, specialties } =
+    const { email, password, fullName, phone, role, shopName, city, addressLine, postalCode, specialties, inviteToken } =
       req.body as {
         email?: string;
         password?: string;
@@ -330,16 +489,35 @@ export function createApiRouter() {
         addressLine?: string;
         postalCode?: string;
         specialties?: string[];
+        inviteToken?: string;
       };
 
     const allowedRoles = ['client', 'barbershop_admin', 'independent_pro'];
-    const targetRole = allowedRoles.includes(role || '') ? (role as string) : 'client';
+    let targetRole = allowedRoles.includes(role || '') ? (role as string) : 'client';
+    let cleanEmail = (email || '').trim().toLowerCase();
+    let validInviteToken = '';
 
-    if (!email || !EMAIL_REGEX.test(email.trim()) || !password || password.length < 6 || !fullName || !fullName.trim()) {
+    if (inviteToken && inviteToken.trim()) {
+      const tok = inviteToken.trim();
+      const inv = db
+        .prepare('SELECT id, email, role, status, expires_at FROM platform_invitations WHERE token = ?')
+        .get(tok) as
+        | { id: string; email: string; role: string; status: string; expires_at: string }
+        | undefined;
+      if (!inv || inv.status !== 'pending' || inv.expires_at <= new Date().toISOString()) {
+        res.status(400).json({ error: 'La invitación proporcionada no es válida o ha caducado.' });
+        return;
+      }
+      cleanEmail = inv.email.toLowerCase();
+      targetRole = allowedRoles.includes(inv.role) ? inv.role : 'client';
+      validInviteToken = tok;
+    }
+
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || !password || password.length < 6 || !fullName || !fullName.trim()) {
       res.status(400).json({ error: 'Completa nombre, email válido y contraseña (mínimo 6 caracteres).' });
       return;
     }
-    const cleanEmail = email.trim().toLowerCase();
+
     const dup = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
     if (dup) {
       res.status(409).json({ error: 'Ya existe una cuenta con ese correo electrónico.' });
@@ -357,8 +535,8 @@ export function createApiRouter() {
 
     db.prepare(
       `INSERT INTO pending_registrations (
-        id, email, password_hash, full_name, phone, role, shop_name, city, address_line, postal_code, specialties_json, secret_encrypted, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, email, password_hash, full_name, phone, role, shop_name, city, address_line, postal_code, specialties_json, secret_encrypted, invite_token, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(email) DO UPDATE SET
         id = excluded.id,
         password_hash = excluded.password_hash,
@@ -371,6 +549,7 @@ export function createApiRouter() {
         postal_code = excluded.postal_code,
         specialties_json = excluded.specialties_json,
         secret_encrypted = excluded.secret_encrypted,
+        invite_token = excluded.invite_token,
         expires_at = excluded.expires_at,
         created_at = excluded.created_at`
     ).run(
@@ -386,6 +565,7 @@ export function createApiRouter() {
       (postalCode || '28001').trim(),
       JSON.stringify(specialties && specialties.length ? specialties : ['Degradados', 'Barba']),
       encryptSecret(secret),
+      validInviteToken,
       expiresAt,
       nowIso
     );
@@ -434,6 +614,7 @@ export function createApiRouter() {
           postal_code: string;
           specialties_json: string;
           secret_encrypted: string;
+          invite_token?: string;
           expires_at: string;
         }
       | undefined;
@@ -540,8 +721,17 @@ export function createApiRouter() {
       }
 
       db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(pending.id);
+      if (pending.invite_token) {
+        db.prepare(
+          `UPDATE platform_invitations SET status = 'accepted', accepted_at = ?, accepted_user_id = ? WHERE token = ? AND status = 'pending'`
+        ).run(now, userId, pending.invite_token);
+      } else {
+        db.prepare(
+          `UPDATE platform_invitations SET status = 'accepted', accepted_at = ?, accepted_user_id = ? WHERE email = ? AND status = 'pending'`
+        ).run(now, userId, pending.email);
+      }
       notifyUser(userId, 'welcome', 'Bienvenido a MYBARBER', `Tu cuenta ha sido activada con verificación MFA en ${SERVER_DOMAIN}.`);
-      logAudit(userId, 'register_mfa', 'user', userId, null, { role: pending.role });
+      logAudit(userId, 'register_mfa', 'user', userId, null, { role: pending.role, invited: Boolean(pending.invite_token) });
       db.exec('COMMIT');
     } catch {
       db.exec('ROLLBACK');
@@ -3859,6 +4049,44 @@ export function createApiRouter() {
       { key: 'DATABASE_URL', configured: Boolean(process.env.DATABASE_URL), displayValue: process.env.DATABASE_URL ? 'PostgreSQL' : 'SQLite local (data/mybarber.db)', scope: 'Servidor Ubuntu' },
     ];
 
+    const nowInv = new Date().toISOString();
+    db.prepare(`UPDATE platform_invitations SET status = 'expired' WHERE status = 'pending' AND expires_at <= ?`).run(nowInv);
+    const inviteBaseUrl = resolveInviteBaseUrl();
+    const invitationsRaw = db
+      .prepare(
+        `SELECT id, token, email, role, custom_message, status, email_sent, email_error, expires_at, accepted_at, created_at
+         FROM platform_invitations
+         ORDER BY created_at DESC
+         LIMIT 50`
+      )
+      .all() as Array<{
+      id: string;
+      token: string;
+      email: string;
+      role: string;
+      custom_message: string;
+      status: string;
+      email_sent: number;
+      email_error: string;
+      expires_at: string;
+      accepted_at: string | null;
+      created_at: string;
+    }>;
+    const invitations = invitationsRaw.map((inv) => ({
+      id: inv.id,
+      email: inv.email,
+      role: inv.role,
+      custom_message: inv.custom_message,
+      status: inv.status,
+      email_sent: inv.email_sent,
+      email_error: inv.email_error,
+      expires_at: inv.expires_at,
+      accepted_at: inv.accepted_at,
+      created_at: inv.created_at,
+      invite_path: inv.status === 'pending' ? `/?invite=${encodeURIComponent(inv.token)}` : null,
+      invite_url: inv.status === 'pending' ? `${inviteBaseUrl}/?invite=${encodeURIComponent(inv.token)}` : null,
+    }));
+
     res.json({
       serverDomain: platformSettings.server_domain || SERVER_DOMAIN,
       finance,
@@ -3873,6 +4101,7 @@ export function createApiRouter() {
       payments,
       reports,
       auditLogs,
+      invitations,
       smtp,
       emailTemplates,
       platformSettings,
@@ -4659,6 +4888,161 @@ export function createApiRouter() {
     } catch (err) {
       res.status(502).json({ error: `Fallo al conectar con SMTP: ${(err as Error).message}` });
     }
+  });
+
+  // Admin Email Invitations (client, barbershop_admin, independent_pro)
+  router.post('/superadmin/invitations', requireAuth, requireRoles('superadmin'), async (req: AuthRequest, res) => {
+    const { email, role, customMessage } = req.body as {
+      email?: string;
+      role?: string;
+      customMessage?: string;
+    };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+      res.status(400).json({ error: 'Introduce un correo electrónico válido.' });
+      return;
+    }
+    const allowedInviteRoles = ['client', 'barbershop_admin', 'independent_pro'] as const;
+    if (!role || !allowedInviteRoles.includes(role as (typeof allowedInviteRoles)[number])) {
+      res.status(400).json({ error: 'Selecciona el tipo de cuenta: cliente, barbería o peluquero a domicilio.' });
+      return;
+    }
+    const targetRole = role as (typeof allowedInviteRoles)[number];
+
+    const existingUser = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail);
+    if (existingUser) {
+      res.status(409).json({ error: 'Ya existe un usuario registrado con ese correo electrónico.' });
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const id = `inv_${crypto.randomUUID()}`;
+    const token = crypto.randomBytes(24).toString('base64url');
+    const cleanMsg = (customMessage || '').trim().slice(0, 400);
+
+    db.prepare(
+      `UPDATE platform_invitations SET status = 'revoked' WHERE email = ? AND status = 'pending'`
+    ).run(cleanEmail);
+
+    db.prepare(
+      `INSERT INTO platform_invitations (
+        id, token, email, role, invited_by_user_id, custom_message, status, email_sent, email_error, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, 'pending', 0, '', ?, ?)`
+    ).run(id, token, cleanEmail, targetRole, req.session!.uid, cleanMsg, expiresAt, now);
+
+    const invitePath = `/?invite=${encodeURIComponent(token)}`;
+    const inviteUrl = `${resolveInviteBaseUrl()}${invitePath}`;
+
+    const mailResult = await trySendInvitationEmail({
+      toEmail: cleanEmail,
+      role: targetRole,
+      inviteUrl,
+      customMessage: cleanMsg,
+    });
+
+    db.prepare('UPDATE platform_invitations SET email_sent = ?, email_error = ? WHERE id = ?').run(
+      mailResult.sent ? 1 : 0,
+      mailResult.error,
+      id
+    );
+
+    logAudit(req.session!.uid, 'send_invitation', 'platform_invitation', id, null, {
+      email: cleanEmail,
+      role: targetRole,
+      emailSent: mailResult.sent,
+    });
+
+    res.status(201).json({
+      ok: true,
+      emailSent: mailResult.sent,
+      emailError: mailResult.error,
+      inviteUrl,
+      invitePath,
+      invitation: {
+        id,
+        email: cleanEmail,
+        role: targetRole,
+        custom_message: cleanMsg,
+        status: 'pending',
+        email_sent: mailResult.sent ? 1 : 0,
+        email_error: mailResult.error,
+        expires_at: expiresAt,
+        accepted_at: null,
+        created_at: now,
+        invite_path: invitePath,
+        invite_url: inviteUrl,
+      },
+    });
+  });
+
+  router.post('/superadmin/invitations/:id/resend', requireAuth, requireRoles('superadmin'), async (req: AuthRequest, res) => {
+    const inv = db
+      .prepare('SELECT id, token, email, role, custom_message, status FROM platform_invitations WHERE id = ?')
+      .get(req.params.id) as
+      | {
+          id: string;
+          token: string;
+          email: string;
+          role: 'client' | 'barbershop_admin' | 'independent_pro';
+          custom_message: string;
+          status: string;
+        }
+      | undefined;
+
+    if (!inv) {
+      res.status(404).json({ error: 'Invitación no encontrada.' });
+      return;
+    }
+    if (inv.status === 'accepted') {
+      res.status(409).json({ error: 'Esta invitación ya fue aceptada por el usuario.' });
+      return;
+    }
+    if (inv.status === 'revoked') {
+      res.status(400).json({ error: 'Esta invitación fue revocada. Crea una nueva.' });
+      return;
+    }
+
+    const newExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const invitePath = `/?invite=${encodeURIComponent(inv.token)}`;
+    const inviteUrl = `${resolveInviteBaseUrl()}${invitePath}`;
+
+    const mailResult = await trySendInvitationEmail({
+      toEmail: inv.email,
+      role: inv.role,
+      inviteUrl,
+      customMessage: inv.custom_message,
+    });
+
+    db.prepare(
+      `UPDATE platform_invitations SET status = 'pending', expires_at = ?, email_sent = ?, email_error = ? WHERE id = ?`
+    ).run(newExpiresAt, mailResult.sent ? 1 : 0, mailResult.error, inv.id);
+
+    logAudit(req.session!.uid, 'resend_invitation', 'platform_invitation', inv.id, null, {
+      email: inv.email,
+      emailSent: mailResult.sent,
+    });
+
+    res.json({
+      ok: true,
+      emailSent: mailResult.sent,
+      emailError: mailResult.error,
+      inviteUrl,
+      invitePath,
+    });
+  });
+
+  router.delete('/superadmin/invitations/:id', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    const inv = db
+      .prepare('SELECT id, email, status FROM platform_invitations WHERE id = ?')
+      .get(req.params.id) as { id: string; email: string; status: string } | undefined;
+    if (!inv) {
+      res.status(404).json({ error: 'Invitación no encontrada.' });
+      return;
+    }
+    db.prepare('DELETE FROM platform_invitations WHERE id = ?').run(inv.id);
+    logAudit(req.session!.uid, 'delete_invitation', 'platform_invitation', inv.id, null, { email: inv.email });
+    res.json({ ok: true });
   });
 
   // Delegated Support Access (logged with reason in audit_logs)

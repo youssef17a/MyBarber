@@ -141,6 +141,8 @@ const ES_DICT: Dict = {
   'auth.regRecoveryTitle': 'Cuenta creada con MFA activo',
   'auth.regRecoveryHint': 'Guarda estos 8 códigos de un solo uso. Los necesitarás si pierdes tu móvil o quieres recuperar tu contraseña.',
   'auth.regContinueBtn': 'Guardar y continuar',
+  'auth.inviteBanner': 'Invitación oficial como {{role}}',
+  'auth.inviteHomePro': 'Peluquero a domicilio',
 
   'book.title': 'Reservar cita con {{name}}',
   'book.independent': 'Profesional independiente',
@@ -377,6 +379,8 @@ const CA_DICT: Dict = {
   'auth.regRecoveryTitle': 'Compte creat amb MFA actiu',
   'auth.regRecoveryHint': 'Desa aquests 8 codis d’un sol ús. Els necessitaràs si perds el mòbil o per restablir la contrasenya.',
   'auth.regContinueBtn': 'Desar i continuar',
+  'auth.inviteBanner': 'Invitació oficial com a {{role}}',
+  'auth.inviteHomePro': 'Perruquer a domicili',
 
   'book.title': 'Reservar cita amb {{name}}',
   'book.independent': 'Professional independent',
@@ -613,6 +617,8 @@ const EN_DICT: Dict = {
   'auth.regRecoveryTitle': 'Account created with MFA enabled',
   'auth.regRecoveryHint': 'Save these 8 one-time recovery codes. You will need them if you lose your phone or need to reset your password.',
   'auth.regContinueBtn': 'Save & continue',
+  'auth.inviteBanner': 'Official invitation as {{role}}',
+  'auth.inviteHomePro': 'Mobile / Home Barber',
 
   'book.title': 'Book appointment with {{name}}',
   'book.independent': 'Independent professional',
@@ -849,6 +855,8 @@ const FR_DICT: Dict = {
   'auth.regRecoveryTitle': 'Compte créé avec MFA active',
   'auth.regRecoveryHint': 'Conservez ces 8 codes à usage unique en lieu sûr.',
   'auth.regContinueBtn': 'Enregistrer et continuer',
+  'auth.inviteBanner': 'Invitation officielle en tant que {{role}}',
+  'auth.inviteHomePro': 'Coiffeur à domicile',
 
   'book.title': 'Réserver avec {{name}}',
   'book.independent': 'Professionnel indépendant',
@@ -1085,6 +1093,8 @@ const AR_DICT: Dict = {
   'auth.regRecoveryTitle': 'تم إنشاء الحساب مع تفعيل MFA',
   'auth.regRecoveryHint': 'احفظ رموز الاسترداد الثمانية هذه في مكان آمن.',
   'auth.regContinueBtn': 'حفظ ومتابعة',
+  'auth.inviteBanner': 'دعوة رسمية بصفة {{role}}',
+  'auth.inviteHomePro': 'حلاق منزلي',
 
   'book.title': 'حجز موعد مع {{name}}',
   'book.independent': 'حلاق مستقل',
@@ -1271,6 +1281,8 @@ const PT_DICT: Dict = {
   'auth.regMfaTitle': 'Verificar MFA para concluir registo',
   'auth.regMfaBtn': 'Verificar MFA e criar conta',
   'auth.regContinueBtn': 'Guardar e continuar',
+  'auth.inviteBanner': 'Convite oficial como {{role}}',
+  'auth.inviteHomePro': 'Barbeiro ao domicílio',
 
   'book.title': 'Agendar com {{name}}',
   'book.modality': 'Modalidade',
@@ -1428,6 +1440,8 @@ const IT_DICT: Dict = {
   'auth.regMfaTitle': 'Verifica MFA per completare la registrazione',
   'auth.regMfaBtn': 'Verifica MFA e crea account',
   'auth.regContinueBtn': 'Salva e continua',
+  'auth.inviteBanner': 'Invito ufficiale come {{role}}',
+  'auth.inviteHomePro': 'Barbiere a domicilio',
 
   'book.title': 'Prenota con {{name}}',
   'book.modality': 'Modalità',
@@ -1585,6 +1599,8 @@ const DE_DICT: Dict = {
   'auth.regMfaTitle': 'MFA bestätigen zur Registrierung',
   'auth.regMfaBtn': 'MFA prüfen & Konto erstellen',
   'auth.regContinueBtn': 'Speichern & weiter',
+  'auth.inviteBanner': 'Offizielle Einladung als {{role}}',
+  'auth.inviteHomePro': 'Mobiler Friseur / Hausbesuche',
 
   'book.title': 'Termin buchen bei {{name}}',
   'book.modality': 'Leistungsart',

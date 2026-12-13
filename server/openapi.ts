@@ -103,8 +103,18 @@ export function buildOpenApiSpec() {
       '/shop/overview': {
         get: { tags: ['Panel Barbería (Multi-Tenant)'], security: [{ bearerAuth: [] }], summary: 'Datos aislados del establecimiento autenticado', responses: { '200': { description: 'Resumen multi-tenant' } } },
       },
+      '/auth/invitation/{token}': {
+        get: {
+          tags: ['Autenticación'],
+          summary: 'Consultar invitación oficial por token para registro guiado',
+          responses: { '200': { description: 'Detalles de invitación válida' } },
+        },
+      },
       '/superadmin/overview': {
-        get: { tags: ['Superadministrador'], security: [{ bearerAuth: [] }], summary: 'Panel financiero real, auditoría, SMTP y moderación global', responses: { '200': { description: 'Métricas reales de plataforma' } } },
+        get: { tags: ['Superadministrador'], security: [{ bearerAuth: [] }], summary: 'Panel financiero real, auditoría, SMTP, invitaciones y moderación global', responses: { '200': { description: 'Métricas reales de plataforma' } } },
+      },
+      '/superadmin/invitations': {
+        post: { tags: ['Superadministrador'], security: [{ bearerAuth: [] }], summary: 'Enviar invitación por correo para Cliente, Barbería o Peluquero a domicilio', responses: { '201': { description: 'Invitación registrada y enviada' } } },
       },
     },
   };

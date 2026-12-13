@@ -412,9 +412,28 @@ export function initDatabase(): void {
       postal_code TEXT DEFAULT '28001',
       specialties_json TEXT DEFAULT '["Degradados","Barba"]',
       secret_encrypted TEXT NOT NULL,
+      invite_token TEXT DEFAULT '',
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS platform_invitations (
+      id TEXT PRIMARY KEY,
+      token TEXT NOT NULL UNIQUE,
+      email TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('client', 'barbershop_admin', 'independent_pro')),
+      invited_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      custom_message TEXT DEFAULT '',
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'revoked', 'expired')),
+      email_sent INTEGER NOT NULL DEFAULT 0,
+      email_error TEXT DEFAULT '',
+      expires_at TEXT NOT NULL,
+      accepted_at TEXT,
+      accepted_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_platform_invitations_email ON platform_invitations(email);
 
     CREATE TABLE IF NOT EXISTS barbershop_bonuses (
       id TEXT PRIMARY KEY,
@@ -433,6 +452,12 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL
     );
   `);
+
+  try {
+    db.exec(`ALTER TABLE pending_registrations ADD COLUMN invite_token TEXT DEFAULT ''`);
+  } catch {
+    // Column already exists
+  }
 
   const tplNow = new Date().toISOString();
   const insertTpl = db.prepare(

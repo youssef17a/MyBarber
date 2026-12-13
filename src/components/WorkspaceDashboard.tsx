@@ -38,6 +38,7 @@ import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
 import { ChatWorkspace } from './ChatWorkspace';
 import { SecurityMfaPanel } from './SecurityMfaPanel';
 import { SuperFinanceCenter, SuperFinanceTab } from './SuperFinanceCenter';
+import { AdminInvitationsCard, PlatformInvitationRow } from './AdminInvitationsCard';
 import {
   ClientDashboardData,
   ClientWorkspacePanels,
@@ -115,6 +116,7 @@ export function WorkspaceDashboard({
     payments?: PaymentRecord[];
     reports: Array<{ id: string; target_type: string; target_id: string; reason: string; status: string; reporter_name: string }>;
     auditLogs: Array<{ id: string; actor_email: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
+    invitations?: PlatformInvitationRow[];
     smtp: { host: string; port: number; username: string; hasPassword: boolean; encryption: string; from_address: string; from_name: string };
     emailTemplates: Array<{ code: string; name: string; subject: string; body: string; updated_at: string }>;
     platformSettings?: Record<string, string>;
@@ -545,6 +547,14 @@ export function WorkspaceDashboard({
 
           {section === 'super_tenants' && superData && (
             <div className="space-y-6">
+              <AdminInvitationsCard
+                invitations={superData.invitations || []}
+                intlLocale={intlLocale}
+                onReload={loadWorkspaceData}
+                notifyOk={notifyOk}
+                setErrorMsg={setErrorMsg}
+              />
+
               <div className="bg-white border border-[#E6E5E1] rounded-xl p-4">
                 <input
                   type="text"
@@ -1336,6 +1346,14 @@ export function WorkspaceDashboard({
 
           {section === 'super_audit' && superData && (
             <div className="space-y-6">
+              <AdminInvitationsCard
+                invitations={superData.invitations || []}
+                intlLocale={intlLocale}
+                onReload={loadWorkspaceData}
+                notifyOk={notifyOk}
+                setErrorMsg={setErrorMsg}
+              />
+
               <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display font-semibold text-[#121316]">Usuarios y Acceso Delegado Auditado ({superData.users.length})</h2>

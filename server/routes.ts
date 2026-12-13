@@ -4540,14 +4540,16 @@ export function createApiRouter() {
       .all();
     const pendingApprovals = db
       .prepare(
-        `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.default_city, u.created_at,
-                b.id as shop_id, b.name as shop_name, br.address_line as branch_address,
-                p.id as pro_id
+        `SELECT u.id as user_id, u.email, u.full_name, u.phone, u.role, u.default_city,
+                COALESCE(u.approval_status, 'approved') as approval_status, u.created_at,
+                b.id as shop_id, b.name as shop_name, br.city as shop_city, br.address_line as shop_address,
+                p.id as pro_id, p.home_base_city as pro_city
          FROM users u
          LEFT JOIN barbershops b ON b.owner_user_id = u.id
          LEFT JOIN branches br ON br.barbershop_id = b.id AND br.is_primary = 1
          LEFT JOIN professionals p ON p.user_id = u.id
          WHERE COALESCE(u.approval_status, 'approved') = 'pending'
+           AND u.role IN ('barbershop_admin', 'independent_pro')
          ORDER BY u.created_at DESC`
       )
       .all();

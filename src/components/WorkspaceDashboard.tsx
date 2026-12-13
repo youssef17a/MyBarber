@@ -341,10 +341,16 @@ export function WorkspaceDashboard({
   };
 
   const handleApprovalAction = async (userId: string, action: 'approve' | 'reject') => {
+    if (!userId) {
+      setErrorMsg('No se pudo identificar la solicitud seleccionada.');
+      return;
+    }
+    setErrorMsg('');
+    setStatusMsg('');
     setApprovalBusyId(userId);
     try {
       const res = await apiFetch<{ ok: boolean; emailSent?: boolean }>(
-        `/superadmin/approvals/${userId}/${action}`,
+        `/superadmin/approvals/${encodeURIComponent(userId)}/${action}`,
         { method: 'POST', body: JSON.stringify({}) }
       );
       notifyOk(

@@ -36,8 +36,22 @@ export function buildOpenApiSpec() {
       '/auth/register': {
         post: {
           tags: ['Autenticación'],
-          summary: 'Registro de cliente, profesional independiente o barbería',
-          responses: { '201': { description: 'Usuario creado y token emitido' } },
+          summary: 'Iniciar registro con generación obligatoria de código QR / secreto MFA',
+          responses: { '200': { description: 'Ticket MFA de registro y código QR emitidos' } },
+        },
+      },
+      '/auth/register/verify-mfa': {
+        post: {
+          tags: ['Autenticación'],
+          summary: 'Confirmar código TOTP de 6 dígitos para completar el alta con MFA activo',
+          responses: { '201': { description: 'Usuario creado, MFA activado y sesión emitida' } },
+        },
+      },
+      '/auth/forgot-password/mfa-reset': {
+        post: {
+          tags: ['Autenticación'],
+          summary: 'Restablecer contraseña olvidada verificando código TOTP MFA o código de recuperación',
+          responses: { '200': { description: 'Contraseña restablecida correctamente' } },
         },
       },
       '/auth/login': {

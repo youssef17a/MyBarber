@@ -152,6 +152,14 @@ export default function App() {
         </div>
       </footer>
 
+      <BookingModal
+        target={bookingTarget}
+        user={user}
+        onClose={() => setBookingTarget(null)}
+        onRequireAuth={() => setAuthOpen(true)}
+        onBooked={() => {}}
+      />
+
       <AuthModal
         isOpen={authOpen}
         onClose={() => setAuthOpen(false)}
@@ -164,14 +172,6 @@ export default function App() {
             setRoute({ view: 'dashboard' });
           }
         }}
-      />
-
-      <BookingModal
-        target={bookingTarget}
-        user={user}
-        onClose={() => setBookingTarget(null)}
-        onRequireAuth={() => setAuthOpen(true)}
-        onBooked={() => {}}
       />
     </div>
   );

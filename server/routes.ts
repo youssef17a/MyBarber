@@ -17,6 +17,8 @@ import {
   verifySessionToken,
   signMfaTicket,
   verifyMfaTicket,
+  signRegMfaTicket,
+  verifyRegMfaTicket,
   encryptSecret,
   decryptSecret,
   getStripeClient,
@@ -40,6 +42,24 @@ import { buildOpenApiSpec } from './openapi.ts';
 import { broadcastToUsers, getOnlineUserIds } from './chatWs.ts';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+const authRateBuckets = new Map<string, number[]>();
+function checkAuthRateLimit(bucketKey: string, maxAttempts = 15, windowMs = 10 * 60 * 1000): boolean {
+  const now = Date.now();
+  const recent = (authRateBuckets.get(bucketKey) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= maxAttempts) {
+    authRateBuckets.set(bucketKey, recent);
+    return false;
+  }
+  recent.push(now);
+  authRateBuckets.set(bucketKey, recent);
+  if (authRateBuckets.size > 5000) {
+    for (const [k, list] of authRateBuckets.entries()) {
+      if (!list.some((ts) => now - ts < windowMs)) authRateBuckets.delete(k);
+    }
+  }
+  return true;
+}
 
 interface AuthRequest extends Request {
   session?: SessionPayload;
@@ -292,7 +312,12 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/auth/register', (req, res) => {
+  router.post('/auth/register', async (req, res) => {
+    if (!checkAuthRateLimit(`reg:${req.ip}`, 20, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Demasiados intentos de registro. Espera unos minutos.' });
+      return;
+    }
+
     const { email, password, fullName, phone, role, shopName, city, addressLine, postalCode, specialties } =
       req.body as {
         email?: string;
@@ -321,18 +346,134 @@ export function createApiRouter() {
       return;
     }
 
+    const nowIso = new Date().toISOString();
+    db.prepare('DELETE FROM pending_registrations WHERE expires_at <= ?').run(nowIso);
+
+    const secret = generateBase32Secret(20);
+    const otpauthUri = buildOtpAuthUri(cleanEmail, secret, 'MYBARBER');
+    const qrDataUrl = await generateQrDataUrl(otpauthUri);
+    const pendingId = `preg_${crypto.randomUUID()}`;
+    const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    db.prepare(
+      `INSERT INTO pending_registrations (
+        id, email, password_hash, full_name, phone, role, shop_name, city, address_line, postal_code, specialties_json, secret_encrypted, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(email) DO UPDATE SET
+        id = excluded.id,
+        password_hash = excluded.password_hash,
+        full_name = excluded.full_name,
+        phone = excluded.phone,
+        role = excluded.role,
+        shop_name = excluded.shop_name,
+        city = excluded.city,
+        address_line = excluded.address_line,
+        postal_code = excluded.postal_code,
+        specialties_json = excluded.specialties_json,
+        secret_encrypted = excluded.secret_encrypted,
+        expires_at = excluded.expires_at,
+        created_at = excluded.created_at`
+    ).run(
+      pendingId,
+      cleanEmail,
+      hashPassword(password),
+      fullName.trim(),
+      (phone || '').trim(),
+      targetRole,
+      (shopName || '').trim(),
+      (city || 'Madrid').trim(),
+      (addressLine || '').trim(),
+      (postalCode || '28001').trim(),
+      JSON.stringify(specialties && specialties.length ? specialties : ['Degradados', 'Barba']),
+      encryptSecret(secret),
+      expiresAt,
+      nowIso
+    );
+
+    const regTicket = signRegMfaTicket(pendingId);
+    res.json({
+      mfaSetupRequired: true,
+      regTicket,
+      qrDataUrl,
+      manualSecret: secret,
+      email: cleanEmail,
+    });
+  });
+
+  router.post('/auth/register/verify-mfa', (req, res) => {
+    if (!checkAuthRateLimit(`reg_mfa:${req.ip}`, 15, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Demasiados intentos de verificación. Espera unos minutos.' });
+      return;
+    }
+
+    const { regTicket, code } = req.body as { regTicket?: string; code?: string };
+    if (!regTicket || !code || !code.trim()) {
+      res.status(400).json({ error: 'Introduce el código de verificación MFA de 6 dígitos.' });
+      return;
+    }
+
+    const verifiedTicket = verifyRegMfaTicket(regTicket.trim());
+    if (!verifiedTicket) {
+      res.status(401).json({ error: 'La sesión de registro MFA ha expirado. Vuelve a enviar tus datos.' });
+      return;
+    }
+
+    const pending = db
+      .prepare('SELECT * FROM pending_registrations WHERE id = ?')
+      .get(verifiedTicket.pendingId) as
+      | {
+          id: string;
+          email: string;
+          password_hash: string;
+          full_name: string;
+          phone: string;
+          role: string;
+          shop_name: string;
+          city: string;
+          address_line: string;
+          postal_code: string;
+          specialties_json: string;
+          secret_encrypted: string;
+          expires_at: string;
+        }
+      | undefined;
+
+    if (!pending || pending.expires_at <= new Date().toISOString()) {
+      res.status(401).json({ error: 'El registro pendiente ha expirado. Inicia el registro de nuevo.' });
+      return;
+    }
+
+    const secret = decryptSecret(pending.secret_encrypted);
+    if (!verifyTotpCode(secret, code.trim(), 1)) {
+      res.status(401).json({ error: 'Código MFA de 6 dígitos incorrecto o caducado. Verifica la hora de tu app autenticadora.' });
+      return;
+    }
+
+    const dup = db.prepare('SELECT id FROM users WHERE email = ?').get(pending.email);
+    if (dup) {
+      db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(pending.id);
+      res.status(409).json({ error: 'Ya existe una cuenta con ese correo electrónico.' });
+      return;
+    }
+
     const userId = `usr_${crypto.randomUUID()}`;
     const now = new Date().toISOString();
+    const { plain: recoveryPlain, hashes: recoveryHashes } = generateRecoveryCodes(8);
 
     try {
       db.exec('BEGIN IMMEDIATE');
       db.prepare(
         `INSERT INTO users (id, email, password_hash, full_name, phone, role, default_city, gdpr_consent_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(userId, cleanEmail, hashPassword(password), fullName.trim(), phone || '', targetRole, city || 'Madrid', now, now);
+      ).run(userId, pending.email, pending.password_hash, pending.full_name, pending.phone || '', pending.role, pending.city || 'Madrid', now, now);
 
-      if (targetRole === 'barbershop_admin') {
-        const sName = (shopName || `${fullName.trim()} Barbería`).trim();
+      db.prepare(
+        `INSERT INTO user_mfa (user_id, enabled, secret_encrypted, recovery_codes_json, verified_at, updated_at)
+         VALUES (?, 1, ?, ?, ?, ?)`
+      ).run(userId, pending.secret_encrypted, JSON.stringify(recoveryHashes), now, now);
+
+      if (pending.role === 'barbershop_admin') {
+        const sName = (pending.shop_name || `${pending.full_name} Barbería`).trim();
         const slug =
           sName
             .toLowerCase()
@@ -353,8 +494,8 @@ export function createApiRouter() {
           slug,
           sName,
           'Barbería registrada en MYBARBER lista para recibir reservas online.',
-          phone || '',
-          cleanEmail,
+          pending.phone || '',
+          pending.email,
           now
         );
         const hours = JSON.stringify({
@@ -364,11 +505,11 @@ export function createApiRouter() {
         db.prepare(
           `INSERT INTO branches (id, barbershop_id, name, address_line, city, postal_code, latitude, longitude, phone, opening_hours_json, is_primary)
            VALUES (?, ?, 'Sede Principal', ?, ?, ?, 40.4168, -3.7038, ?, ?, 1)`
-        ).run(branchId, shopId, addressLine || 'Calle Principal, 1', city || 'Madrid', postalCode || '28001', phone || '', hours);
-      } else if (targetRole === 'independent_pro') {
+        ).run(branchId, shopId, pending.address_line || 'Calle Principal, 1', pending.city || 'Madrid', pending.postal_code || '28001', pending.phone || '', hours);
+      } else if (pending.role === 'independent_pro') {
         const proId = `pro_${crypto.randomUUID()}`;
         const slug =
-          fullName
+          pending.full_name
             .trim()
             .toLowerCase()
             .normalize('NFD')
@@ -384,10 +525,10 @@ export function createApiRouter() {
           proId,
           userId,
           slug,
-          fullName.trim(),
+          pending.full_name,
           'Profesional independiente de peluquería y barbería a domicilio.',
-          JSON.stringify(specialties && specialties.length ? specialties : ['Degradados', 'Barba']),
-          city || 'Madrid',
+          pending.specialties_json || '["Degradados","Barba"]',
+          pending.city || 'Madrid',
           now
         );
         for (let d = 1; d <= 6; d++) {
@@ -398,19 +539,111 @@ export function createApiRouter() {
         }
       }
 
-      notifyUser(userId, 'welcome', 'Bienvenido a MYBARBER', `Tu cuenta ha sido activada en ${SERVER_DOMAIN}.`);
-      logAudit(userId, 'register', 'user', userId, null, { role: targetRole });
+      db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(pending.id);
+      notifyUser(userId, 'welcome', 'Bienvenido a MYBARBER', `Tu cuenta ha sido activada con verificación MFA en ${SERVER_DOMAIN}.`);
+      logAudit(userId, 'register_mfa', 'user', userId, null, { role: pending.role });
       db.exec('COMMIT');
-    } catch (err) {
+    } catch {
       db.exec('ROLLBACK');
-      res.status(500).json({ error: 'No se pudo completar el registro.' });
+      res.status(500).json({ error: 'No se pudo completar el registro con MFA.' });
       return;
     }
 
-    const token = signSessionToken({ uid: userId, role: targetRole, email: cleanEmail });
+    const token = signSessionToken({ uid: userId, role: pending.role, email: pending.email });
     res.status(201).json({
       token,
-      user: { id: userId, email: cleanEmail, fullName: fullName.trim(), role: targetRole, loyaltyPoints: 0 },
+      user: {
+        id: userId,
+        email: pending.email,
+        fullName: pending.full_name,
+        role: pending.role,
+        loyaltyPoints: 0,
+        mfaEnabled: true,
+      },
+      recoveryCodes: recoveryPlain,
+    });
+  });
+
+  router.post('/auth/forgot-password/mfa-reset', (req, res) => {
+    const { email, code, newPassword } = req.body as { email?: string; code?: string; newPassword?: string };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!checkAuthRateLimit(`forgot_mfa:${req.ip}:${cleanEmail}`, 10, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Demasiados intentos de recuperación. Espera 15 minutos.' });
+      return;
+    }
+
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || !code || !code.trim() || !newPassword || newPassword.length < 6) {
+      res.status(400).json({ error: 'Indica tu correo, el código MFA o de recuperación y una nueva contraseña (mínimo 6 caracteres).' });
+      return;
+    }
+
+    const user = db
+      .prepare('SELECT id, email, is_active FROM users WHERE email = ?')
+      .get(cleanEmail) as { id: string; email: string; is_active: number } | undefined;
+
+    if (!user || !user.is_active) {
+      res.status(401).json({ error: 'No se pudo verificar la cuenta o el código MFA.' });
+      return;
+    }
+
+    const mfa = db
+      .prepare('SELECT enabled, secret_encrypted, recovery_codes_json FROM user_mfa WHERE user_id = ?')
+      .get(user.id) as { enabled: number; secret_encrypted: string; recovery_codes_json: string } | undefined;
+
+    if (!mfa || !mfa.enabled) {
+      res.status(400).json({ error: 'Esta cuenta no tiene MFA activado. Si eres comercio/cliente, contacta con soporte para restablecerla.' });
+      return;
+    }
+
+    const secret = decryptSecret(mfa.secret_encrypted);
+    const cleanCode = code.trim();
+    let ok = verifyTotpCode(secret, cleanCode, 1);
+    let usedRecovery = false;
+
+    if (!ok) {
+      const inputHash = hashRecoveryCode(cleanCode);
+      let hashes: string[] = [];
+      try {
+        hashes = JSON.parse(mfa.recovery_codes_json || '[]') as string[];
+      } catch {
+        hashes = [];
+      }
+      const matchIdx = hashes.findIndex((h) => h === inputHash);
+      if (matchIdx !== -1) {
+        ok = true;
+        usedRecovery = true;
+        const nextHashes = hashes.filter((_, idx) => idx !== matchIdx);
+        db.prepare('UPDATE user_mfa SET recovery_codes_json = ?, updated_at = ? WHERE user_id = ?').run(
+          JSON.stringify(nextHashes),
+          new Date().toISOString(),
+          user.id
+        );
+      }
+    }
+
+    if (!ok) {
+      res.status(401).json({ error: 'Código MFA o código de recuperación incorrecto o caducado.' });
+      return;
+    }
+
+    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), user.id);
+    notifyUser(
+      user.id,
+      'security_alert',
+      'Contraseña restablecida mediante MFA',
+      'Tu contraseña ha sido restablecida correctamente usando verificación en dos pasos.'
+    );
+    logAudit(
+      user.id,
+      usedRecovery ? 'password_reset_mfa_recovery' : 'password_reset_mfa',
+      'user',
+      user.id,
+      'Restablecimiento de contraseña verificado con MFA'
+    );
+
+    res.json({
+      ok: true,
+      message: 'Contraseña restablecida correctamente mediante MFA. Ya puedes iniciar sesión.',
     });
   });
 
@@ -510,6 +743,10 @@ export function createApiRouter() {
   });
 
   router.post('/auth/mfa/challenge', (req, res) => {
+    if (!checkAuthRateLimit(`mfa_chal:${req.ip}`, 15, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Demasiados intentos de verificación MFA. Espera unos minutos.' });
+      return;
+    }
     const { mfaTicket, code } = req.body as { mfaTicket?: string; code?: string };
     if (!mfaTicket || !code || !code.trim()) {
       res.status(400).json({ error: 'Introduce el código de verificación MFA.' });

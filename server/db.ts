@@ -399,6 +399,23 @@ export function initDatabase(): void {
       updated_at TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS pending_registrations (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      full_name TEXT NOT NULL,
+      phone TEXT DEFAULT '',
+      role TEXT NOT NULL,
+      shop_name TEXT DEFAULT '',
+      city TEXT DEFAULT 'Madrid',
+      address_line TEXT DEFAULT '',
+      postal_code TEXT DEFAULT '28001',
+      specialties_json TEXT DEFAULT '["Degradados","Barba"]',
+      secret_encrypted TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS barbershop_bonuses (
       id TEXT PRIMARY KEY,
       barbershop_id TEXT NOT NULL REFERENCES barbershops(id) ON DELETE CASCADE,

@@ -465,7 +465,7 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
               </div>
               <button
                 type="button"
-                disabled={submitting || !selectedSlot}
+                disabled={submitting || (Boolean(user) && !selectedSlot)}
                 onClick={handleConfirm}
                 className="px-6 py-2.5 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] disabled:opacity-50 transition-colors cursor-pointer"
               >

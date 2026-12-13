@@ -138,6 +138,38 @@ export function verifyMfaTicket(ticket: string): { uid: string } | null {
   }
 }
 
+export function signRegMfaTicket(pendingId: string): string {
+  const full = { pendingId, purpose: 'register_mfa', exp: Date.now() + 15 * 60 * 1000 };
+  const body = Buffer.from(JSON.stringify(full)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyRegMfaTicket(ticket: string): { pendingId: string } | null {
+  if (!ticket || !ticket.includes('.')) return null;
+  const [body, sig] = ticket.split('.');
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      pendingId?: string;
+      purpose?: string;
+      exp?: number;
+    };
+    if (!decoded.pendingId || decoded.purpose !== 'register_mfa' || !decoded.exp || decoded.exp < Date.now()) {
+      return null;
+    }
+    return { pendingId: decoded.pendingId };
+  } catch {
+    return null;
+  }
+}
+
 export function encryptSecret(plainText: string): string {
   const iv = crypto.randomBytes(12);
   const cipher = crypto.createCipheriv('aes-256-gcm', ENCRYPTION_KEY, iv);

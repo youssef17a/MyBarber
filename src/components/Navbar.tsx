@@ -2,6 +2,7 @@ import { AuthUser } from '../types';
 import { Globe, Menu, MessageSquare, X } from 'lucide-react';
 import { useState } from 'react';
 import { AppLang, LANGUAGES, useI18n } from '../lib/i18n';
+import { BrandIcon } from './BrandIcon';
 
 export type AppRoute =
   | { view: 'home' }
@@ -50,13 +51,14 @@ export function Navbar({
   return (
     <header className="sticky top-0 z-40 bg-[#FFFFFF]/95 backdrop-blur-sm border-b border-[#E6E5E1]">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4 lg:gap-6">
-        {/* Zone 1: Single-element brand wordmark */}
+        {/* Zone 1: Monochrome brand icon + wordmark */}
         <button
           type="button"
           onClick={() => handleNav({ view: 'home' })}
-          className="font-display text-xl font-bold tracking-tight text-[#121316] whitespace-nowrap shrink-0 cursor-pointer"
+          className="inline-flex items-center gap-2.5 font-display text-xl font-bold tracking-tight text-[#121316] whitespace-nowrap shrink-0 cursor-pointer"
         >
-          MYBARBER
+          <BrandIcon className="w-7 h-7 shrink-0" />
+          <span>MYBARBER</span>
         </button>
 
         {/* Zone 2: Concise single-line text links */}

@@ -138,6 +138,57 @@ export function verifyMfaTicket(ticket: string): { uid: string } | null {
   }
 }
 
+export function generateSixDigitCode(): string {
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+export function hashEmailOtpCode(scopeId: string, code: string): string {
+  const clean = code.replace(/\s+/g, '');
+  return crypto.createHmac('sha256', SESSION_SECRET).update(`${scopeId}:${clean}`).digest('hex');
+}
+
+export function verifyEmailOtpCode(scopeId: string, inputCode: string, storedHash: string): boolean {
+  const clean = inputCode.replace(/\s+/g, '');
+  if (!/^\d{6}$/.test(clean) || !storedHash) return false;
+  const candidateHex = hashEmailOtpCode(scopeId, clean);
+  const a = Buffer.from(candidateHex, 'hex');
+  const b = Buffer.from(storedHash, 'hex');
+  if (a.length !== b.length || a.length === 0) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+export function signRegEmailTicket(pendingId: string): string {
+  const full = { pendingId, purpose: 'register_email', exp: Date.now() + 15 * 60 * 1000 };
+  const body = Buffer.from(JSON.stringify(full)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  return `${body}.${sig}`;
+}
+
+export function verifyRegEmailTicket(ticket: string): { pendingId: string } | null {
+  if (!ticket || !ticket.includes('.')) return null;
+  const [body, sig] = ticket.split('.');
+  if (!body || !sig) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(body).digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const decoded = JSON.parse(Buffer.from(body, 'base64url').toString('utf8')) as {
+      pendingId?: string;
+      purpose?: string;
+      exp?: number;
+    };
+    if (!decoded.pendingId || decoded.purpose !== 'register_email' || !decoded.exp || decoded.exp < Date.now()) {
+      return null;
+    }
+    return { pendingId: decoded.pendingId };
+  } catch {
+    return null;
+  }
+}
+
 export function signRegMfaTicket(pendingId: string): string {
   const full = { pendingId, purpose: 'register_mfa', exp: Date.now() + 15 * 60 * 1000 };
   const body = Buffer.from(JSON.stringify(full)).toString('base64url');

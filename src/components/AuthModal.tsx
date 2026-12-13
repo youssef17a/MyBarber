@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from 'react';
-import { X, ShieldCheck, KeyRound, ArrowLeft, Copy, Download, Check, Mail } from 'lucide-react';
+import { X, ShieldCheck, KeyRound, ArrowLeft, Mail, RefreshCw } from 'lucide-react';
 import { AuthUser } from '../types';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -19,20 +19,15 @@ interface InviteDetails {
   customMessage?: string;
 }
 
-interface RegMfaSetup {
+interface RegEmailStep {
   regTicket: string;
-  qrDataUrl: string;
-  manualSecret: string;
   email: string;
 }
 
-interface RegMfaRecovery {
-  token?: string;
-  user: AuthUser;
-  recoveryCodes: string[];
-  pendingApproval?: boolean;
-  emailSent?: boolean;
-  emailError?: string | null;
+interface PendingApprovalNotice {
+  email: string;
+  emailSent: boolean;
+  emailError: string | null;
 }
 
 export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSuccess }: AuthModalProps) {
@@ -50,19 +45,20 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
   const [city, setCity] = useState('Madrid');
   const [addressLine, setAddressLine] = useState('');
 
-  // Login MFA state
+  // Optional Login MFA state (only if user enabled MFA in dashboard)
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
   const [mfaHintName, setMfaHintName] = useState('');
   const [mfaCode, setMfaCode] = useState('');
 
-  // Registration MFA setup & recovery codes state
-  const [regSetup, setRegSetup] = useState<RegMfaSetup | null>(null);
-  const [regMfaCode, setRegMfaCode] = useState('');
-  const [regRecovery, setRegRecovery] = useState<RegMfaRecovery | null>(null);
-  const [copiedSecret, setCopiedSecret] = useState(false);
-  const [copiedRecovery, setCopiedRecovery] = useState(false);
+  // Registration email verification state
+  const [regEmailStep, setRegEmailStep] = useState<RegEmailStep | null>(null);
+  const [regEmailCode, setRegEmailCode] = useState('');
+  const [resendOkMsg, setResendOkMsg] = useState('');
+  const [pendingNotice, setPendingNotice] = useState<PendingApprovalNotice | null>(null);
 
-  // Forgot password via MFA state
+  // Forgot password state (email OTP default + optional MFA fallback)
+  const [forgotMethod, setForgotMethod] = useState<'email' | 'mfa'>('email');
+  const [forgotCodeSent, setForgotCodeSent] = useState(false);
   const [forgotCode, setForgotCode] = useState('');
   const [forgotNewPassword, setForgotNewPassword] = useState('');
   const [forgotConfirmPassword, setForgotConfirmPassword] = useState('');
@@ -75,11 +71,12 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
     if (!isOpen) {
       setMfaTicket(null);
       setMfaCode('');
-      setRegSetup(null);
-      setRegMfaCode('');
-      setRegRecovery(null);
-      setCopiedSecret(false);
-      setCopiedRecovery(false);
+      setRegEmailStep(null);
+      setRegEmailCode('');
+      setResendOkMsg('');
+      setPendingNotice(null);
+      setForgotMethod('email');
+      setForgotCodeSent(false);
       setForgotCode('');
       setForgotNewPassword('');
       setForgotConfirmPassword('');
@@ -125,9 +122,13 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
     setMode(nextMode);
     setError('');
     setForgotSuccessMsg('');
-    setRegSetup(null);
-    setRegMfaCode('');
-    setRegRecovery(null);
+    setForgotMethod('email');
+    setForgotCodeSent(false);
+    setForgotCode('');
+    setRegEmailStep(null);
+    setRegEmailCode('');
+    setResendOkMsg('');
+    setPendingNotice(null);
     if (nextMode !== 'register' && inviteDetails) {
       setInviteDetails(null);
       onClearInvite?.();
@@ -156,33 +157,36 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
     }
   };
 
-  const handleRegMfaVerify = async (e: FormEvent) => {
+  const handleRegEmailVerify = async (e: FormEvent) => {
     e.preventDefault();
-    if (!regSetup) return;
+    if (!regEmailStep) return;
     setError('');
+    setResendOkMsg('');
     setLoading(true);
     try {
       const res = await apiFetch<{
         token?: string;
         user: AuthUser;
-        recoveryCodes: string[];
         pendingApproval?: boolean;
         emailSent?: boolean;
         emailError?: string | null;
-      }>('/auth/register/verify-mfa', {
+      }>('/auth/register/verify-email', {
         method: 'POST',
-        body: JSON.stringify({ regTicket: regSetup.regTicket, code: regMfaCode.trim() }),
+        body: JSON.stringify({ regTicket: regEmailStep.regTicket, code: regEmailCode.trim() }),
       });
-      setRegSetup(null);
-      setRegMfaCode('');
-      setRegRecovery({
-        token: res.token,
-        user: res.user,
-        recoveryCodes: res.recoveryCodes || [],
-        pendingApproval: Boolean(res.pendingApproval),
-        emailSent: Boolean(res.emailSent),
-        emailError: res.emailError || null,
-      });
+      setRegEmailStep(null);
+      setRegEmailCode('');
+      if (res.pendingApproval || !res.token) {
+        setPendingNotice({
+          email: res.user.email,
+          emailSent: Boolean(res.emailSent),
+          emailError: res.emailError || null,
+        });
+        return;
+      }
+      setAuthToken(res.token);
+      onSuccess(res.user);
+      onClose();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -190,54 +194,41 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
     }
   };
 
-  const handleCompleteRegRecovery = () => {
-    if (!regRecovery) return;
-    const { token, user, pendingApproval } = regRecovery;
-    setRegRecovery(null);
-    if (pendingApproval || !token) {
-      setMode('login');
-      onClose();
-      return;
-    }
-    setAuthToken(token);
-    onSuccess(user);
-    onClose();
-  };
-
-  const handleCopySecret = async () => {
-    if (!regSetup) return;
+  const handleRegResendCode = async () => {
+    if (!regEmailStep) return;
+    setError('');
+    setResendOkMsg('');
+    setLoading(true);
     try {
-      await navigator.clipboard.writeText(regSetup.manualSecret);
-      setCopiedSecret(true);
-      setTimeout(() => setCopiedSecret(false), 2000);
-    } catch {
-      // Ignore clipboard failures
+      const res = await apiFetch<{ ok: boolean; email: string }>('/auth/register/resend-code', {
+        method: 'POST',
+        body: JSON.stringify({ regTicket: regEmailStep.regTicket }),
+      });
+      setResendOkMsg(t('auth.regEmailResentOk', { email: res.email || regEmailStep.email }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleCopyRecoveryCodes = async () => {
-    if (!regRecovery) return;
+  const handleForgotRequestEmailCode = async (e?: FormEvent) => {
+    if (e) e.preventDefault();
+    setError('');
+    setResendOkMsg('');
+    setLoading(true);
     try {
-      await navigator.clipboard.writeText(regRecovery.recoveryCodes.join('\n'));
-      setCopiedRecovery(true);
-      setTimeout(() => setCopiedRecovery(false), 2000);
-    } catch {
-      // Ignore clipboard failures
+      await apiFetch<{ ok: boolean; message: string }>('/auth/forgot-password/request', {
+        method: 'POST',
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      setForgotCodeSent(true);
+      setResendOkMsg(t('auth.regEmailResentOk', { email: email.trim() }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
     }
-  };
-
-  const handleDownloadRecoveryCodes = () => {
-    if (!regRecovery) return;
-    const content = `MYBARBER - Recovery Codes (${regRecovery.user.email})\n\n${regRecovery.recoveryCodes.join('\n')}\n`;
-    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = 'mybarber-recovery-codes.txt';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
   };
 
   const handleForgotSubmit = async (e: FormEvent) => {
@@ -250,7 +241,9 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
     }
     setLoading(true);
     try {
-      const res = await apiFetch<{ ok: boolean; message: string }>('/auth/forgot-password/mfa-reset', {
+      const endpoint =
+        forgotMethod === 'mfa' ? '/auth/forgot-password/mfa-reset' : '/auth/forgot-password/confirm';
+      const res = await apiFetch<{ ok: boolean; message: string }>(endpoint, {
         method: 'POST',
         body: JSON.stringify({
           email: email.trim(),
@@ -261,6 +254,7 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
       setForgotCode('');
       setForgotNewPassword('');
       setForgotConfirmPassword('');
+      setForgotCodeSent(false);
       setPassword('');
       setMode('login');
       setForgotSuccessMsg(res.message);
@@ -316,10 +310,8 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
           return;
         }
         const res = await apiFetch<{
-          mfaSetupRequired?: boolean;
+          emailVerificationRequired?: boolean;
           regTicket?: string;
-          qrDataUrl?: string;
-          manualSecret?: string;
           email?: string;
           token?: string;
           user?: AuthUser;
@@ -337,14 +329,13 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
             inviteToken: inviteDetails && inviteToken ? inviteToken : undefined,
           }),
         });
-        if (res.mfaSetupRequired && res.regTicket && res.qrDataUrl && res.manualSecret) {
-          setRegSetup({
+        if (res.emailVerificationRequired && res.regTicket) {
+          setRegEmailStep({
             regTicket: res.regTicket,
-            qrDataUrl: res.qrDataUrl,
-            manualSecret: res.manualSecret,
             email: res.email || email,
           });
-          setRegMfaCode('');
+          setRegEmailCode('');
+          setResendOkMsg('');
           return;
         }
         if (res.token && res.user) {
@@ -362,10 +353,10 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
 
   const headerTitle = mfaTicket
     ? t('auth.mfaTitle')
-    : regRecovery
-    ? t('auth.regRecoveryTitle')
-    : regSetup
-    ? t('auth.regMfaTitle')
+    : pendingNotice
+    ? t('auth.pendingTitle')
+    : regEmailStep
+    ? t('auth.regEmailTitle')
     : mode === 'forgot'
     ? t('auth.forgotTitle')
     : mode === 'login'
@@ -430,121 +421,79 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
               </button>
             </div>
           </form>
-        ) : regRecovery ? (
+        ) : pendingNotice ? (
           <div className="p-6 space-y-4">
-            {regRecovery.pendingApproval && (
-              <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-lg text-xs text-amber-900 space-y-1.5">
-                <p className="font-semibold text-sm text-[#121316]">{t('auth.pendingTitle')}</p>
-                <p>{t('auth.pendingDesc')}</p>
-                {regRecovery.emailSent ? (
-                  <p className="text-[#15803D] font-medium flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 shrink-0" />
-                    {t('auth.pendingEmailSent', { email: regRecovery.user.email })}
-                  </p>
-                ) : (
-                  regRecovery.emailError && (
-                    <p className="text-[11px] text-amber-800">{regRecovery.emailError}</p>
-                  )
-                )}
-              </div>
-            )}
-
-            <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
-              <span>{t('auth.regRecoveryHint')}</span>
+            <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 space-y-2">
+              <p className="font-semibold text-sm text-[#121316]">{t('auth.pendingTitle')}</p>
+              <p>{t('auth.pendingDesc')}</p>
+              {pendingNotice.emailSent ? (
+                <p className="text-[#15803D] font-medium flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 shrink-0" />
+                  {t('auth.pendingEmailSent', { email: pendingNotice.email })}
+                </p>
+              ) : (
+                pendingNotice.emailError && (
+                  <p className="text-[11px] text-amber-800">{pendingNotice.emailError}</p>
+                )
+              )}
             </div>
-
-            <div className="grid grid-cols-2 gap-2 bg-[#F8F7F4] border border-[#E6E5E1] rounded-lg p-3">
-              {regRecovery.recoveryCodes.map((rc) => (
-                <div
-                  key={rc}
-                  className="font-mono-num text-xs font-semibold text-[#121316] bg-white border border-[#E6E5E1] rounded px-2.5 py-1.5 text-center"
-                >
-                  {rc}
-                </div>
-              ))}
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopyRecoveryCodes}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium border border-[#D8D7D2] rounded-lg text-[#121316] hover:bg-[#F8F7F4] cursor-pointer"
-              >
-                {copiedRecovery ? <Check className="w-3.5 h-3.5 text-[#16A34A]" /> : <Copy className="w-3.5 h-3.5" />}
-                {copiedRecovery ? 'OK' : 'Copiar'}
-              </button>
-              <button
-                type="button"
-                onClick={handleDownloadRecoveryCodes}
-                className="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium border border-[#D8D7D2] rounded-lg text-[#121316] hover:bg-[#F8F7F4] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5" /> .txt
-              </button>
-            </div>
-
             <button
               type="button"
-              onClick={handleCompleteRegRecovery}
+              onClick={() => {
+                setPendingNotice(null);
+                setMode('login');
+                onClose();
+              }}
               className="w-full py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors cursor-pointer"
             >
-              {regRecovery.pendingApproval ? t('auth.pendingCloseBtn') : t('auth.regContinueBtn')}
+              {t('auth.pendingCloseBtn')}
             </button>
           </div>
-        ) : regSetup ? (
-          <form onSubmit={handleRegMfaVerify} className="p-6 space-y-4">
-            <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
-              <ShieldCheck className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
-              <span>{t('auth.regMfaHint', { email: regSetup.email })}</span>
-            </div>
-
-            <div className="flex flex-col items-center gap-3 p-4 bg-[#F8F7F4] border border-[#E6E5E1] rounded-xl">
-              <img
-                src={regSetup.qrDataUrl}
-                alt="MFA QR"
-                className="w-40 h-40 rounded-lg border border-[#E6E5E1] bg-white p-1.5"
-              />
-              <div className="w-full">
-                <div className="text-[11px] font-medium text-[#525866] mb-1">{t('auth.regMfaManual')}</div>
-                <div className="flex items-center gap-1.5">
-                  <code className="flex-1 text-[11px] font-mono-num bg-white border border-[#D8D7D2] rounded px-2.5 py-1.5 text-[#121316] break-all select-all">
-                    {regSetup.manualSecret}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={handleCopySecret}
-                    className="p-1.5 border border-[#D8D7D2] bg-white rounded hover:bg-[#F3F2EF] text-[#121316] cursor-pointer"
-                    aria-label="Copiar clave"
-                  >
-                    {copiedSecret ? <Check className="w-4 h-4 text-[#16A34A]" /> : <Copy className="w-4 h-4" />}
-                  </button>
-                </div>
-              </div>
+        ) : regEmailStep ? (
+          <form onSubmit={handleRegEmailVerify} className="p-6 space-y-4">
+            <div className="p-3.5 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
+              <Mail className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+              <span>{t('auth.regEmailHint', { email: regEmailStep.email })}</span>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.mfaCodeLabel')}</label>
+              <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.regEmailCodeLabel')}</label>
               <input
                 type="text"
                 inputMode="numeric"
                 required
                 autoFocus
                 maxLength={6}
-                value={regMfaCode}
-                onChange={(e) => setRegMfaCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                value={regEmailCode}
+                onChange={(e) => setRegEmailCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="123456"
-                className="w-full px-3 py-2.5 text-center font-mono-num text-base tracking-widest border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                className="w-full px-3 py-2.5 text-center font-mono-num text-lg tracking-[0.35em] border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
               />
             </div>
 
+            <div className="flex justify-end">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={handleRegResendCode}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-[#525866] hover:text-[#121316] underline cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className="w-3 h-3" /> {t('auth.regEmailResend')}
+              </button>
+            </div>
+
+            {resendOkMsg && (
+              <p className="text-xs text-[#15803D] font-medium">{resendOkMsg}</p>
+            )}
             {error && <p className="text-xs text-[#DC2626] font-medium">{error}</p>}
 
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
-                  setRegSetup(null);
-                  setRegMfaCode('');
+                  setRegEmailStep(null);
+                  setRegEmailCode('');
+                  setResendOkMsg('');
                   setError('');
                 }}
                 className="inline-flex items-center gap-1 px-3 py-2.5 text-xs font-medium border border-[#D8D7D2] text-[#525866] rounded-lg hover:text-[#121316] cursor-pointer"
@@ -553,89 +502,201 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
               </button>
               <button
                 type="submit"
-                disabled={loading || regMfaCode.length < 6}
+                disabled={loading || regEmailCode.length < 6}
                 className="flex-1 py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors disabled:opacity-60 cursor-pointer"
               >
-                {loading ? t('auth.verifying') : t('auth.regMfaBtn')}
+                {loading ? t('auth.verifying') : t('auth.regEmailBtn')}
               </button>
             </div>
           </form>
         ) : mode === 'forgot' ? (
-          <form onSubmit={handleForgotSubmit} className="p-6 space-y-4">
-            <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
-              <KeyRound className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
-              <span>{t('auth.forgotHint')}</span>
-            </div>
+          forgotMethod === 'email' && !forgotCodeSent ? (
+            <form onSubmit={handleForgotRequestEmailCode} className="p-6 space-y-4">
+              <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
+                <Mail className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+                <span>{t('auth.forgotRequestHint')}</span>
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.email')}</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@example.com"
-                className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
-              />
-            </div>
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.email')}</label>
+                <input
+                  type="email"
+                  required
+                  autoFocus
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                />
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.forgotCodeLabel')}</label>
-              <input
-                type="text"
-                required
-                value={forgotCode}
-                onChange={(e) => setForgotCode(e.target.value.toUpperCase())}
-                placeholder="123456 / XXXX-XXXX"
-                className="w-full px-3 py-2 text-center font-mono-num text-sm tracking-widest border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
-              />
-            </div>
+              {error && <p className="text-xs text-[#DC2626] font-medium">{error}</p>}
 
-            <div>
-              <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.newPassword')}</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={forgotNewPassword}
-                onChange={(e) => setForgotNewPassword(e.target.value)}
-                placeholder={t('auth.passwordMin')}
-                className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
-              />
-            </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => switchTab('login')}
+                  className="inline-flex items-center gap-1 px-3 py-2.5 text-xs font-medium border border-[#D8D7D2] text-[#525866] rounded-lg hover:text-[#121316] cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> {t('auth.back')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  {loading ? t('auth.processing') : t('auth.forgotSendCodeBtn')}
+                </button>
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.confirmPassword')}</label>
-              <input
-                type="password"
-                required
-                minLength={6}
-                value={forgotConfirmPassword}
-                onChange={(e) => setForgotConfirmPassword(e.target.value)}
-                placeholder={t('auth.passwordMin')}
-                className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
-              />
-            </div>
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setForgotCode('');
+                    setForgotMethod('mfa');
+                  }}
+                  className="text-[11px] font-medium text-[#525866] hover:text-[#121316] underline cursor-pointer"
+                >
+                  {t('auth.forgotUseMfaToggle')}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <form onSubmit={handleForgotSubmit} className="p-6 space-y-4">
+              <div className="p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866] flex items-start gap-2.5">
+                {forgotMethod === 'mfa' ? (
+                  <KeyRound className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+                ) : (
+                  <Mail className="w-4 h-4 text-[#9A6B2F] shrink-0 mt-0.5" />
+                )}
+                <span>
+                  {forgotMethod === 'mfa'
+                    ? t('auth.forgotMfaHint')
+                    : t('auth.forgotHint', { email: email.trim() })}
+                </span>
+              </div>
 
-            {error && <p className="text-xs text-[#DC2626] font-medium">{error}</p>}
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.email')}</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="name@example.com"
+                  className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                />
+              </div>
 
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => switchTab('login')}
-                className="inline-flex items-center gap-1 px-3 py-2.5 text-xs font-medium border border-[#D8D7D2] text-[#525866] rounded-lg hover:text-[#121316] cursor-pointer"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" /> {t('auth.back')}
-              </button>
-              <button
-                type="submit"
-                disabled={loading}
-                className="flex-1 py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors disabled:opacity-60 cursor-pointer"
-              >
-                {loading ? t('auth.processing') : t('auth.resetPasswordBtn')}
-              </button>
-            </div>
-          </form>
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">
+                  {forgotMethod === 'mfa' ? t('auth.forgotMfaCodeLabel') : t('auth.forgotCodeLabel')}
+                </label>
+                <input
+                  type="text"
+                  inputMode={forgotMethod === 'email' ? 'numeric' : 'text'}
+                  required
+                  autoFocus
+                  maxLength={forgotMethod === 'email' ? 6 : 16}
+                  value={forgotCode}
+                  onChange={(e) =>
+                    setForgotCode(
+                      forgotMethod === 'email'
+                        ? e.target.value.replace(/\D/g, '').slice(0, 6)
+                        : e.target.value.toUpperCase()
+                    )
+                  }
+                  placeholder={forgotMethod === 'mfa' ? '123456 / XXXX-XXXX' : '123456'}
+                  className="w-full px-3 py-2 text-center font-mono-num text-sm tracking-widest border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                />
+                {forgotMethod === 'email' && (
+                  <div className="mt-1.5 flex justify-end">
+                    <button
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleForgotRequestEmailCode()}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-[#525866] hover:text-[#121316] underline cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3 h-3" /> {t('auth.forgotResendBtn')}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.newPassword')}</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={forgotNewPassword}
+                  onChange={(e) => setForgotNewPassword(e.target.value)}
+                  placeholder={t('auth.passwordMin')}
+                  className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-[#525866] mb-1">{t('auth.confirmPassword')}</label>
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={forgotConfirmPassword}
+                  onChange={(e) => setForgotConfirmPassword(e.target.value)}
+                  placeholder={t('auth.passwordMin')}
+                  className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                />
+              </div>
+
+              {resendOkMsg && <p className="text-xs text-[#15803D] font-medium">{resendOkMsg}</p>}
+              {error && <p className="text-xs text-[#DC2626] font-medium">{error}</p>}
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (forgotMethod === 'email' && forgotCodeSent) {
+                      setForgotCodeSent(false);
+                      setForgotCode('');
+                      setResendOkMsg('');
+                      setError('');
+                    } else {
+                      switchTab('login');
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 px-3 py-2.5 text-xs font-medium border border-[#D8D7D2] text-[#525866] rounded-lg hover:text-[#121316] cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> {t('auth.back')}
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="flex-1 py-2.5 px-4 bg-[#121316] text-white text-sm font-medium rounded-lg hover:bg-[#272A30] transition-colors disabled:opacity-60 cursor-pointer"
+                >
+                  {loading ? t('auth.processing') : t('auth.resetPasswordBtn')}
+                </button>
+              </div>
+
+              <div className="pt-1 text-center">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setResendOkMsg('');
+                    setForgotCode('');
+                    setForgotCodeSent(false);
+                    setForgotMethod(forgotMethod === 'email' ? 'mfa' : 'email');
+                  }}
+                  className="text-[11px] font-medium text-[#525866] hover:text-[#121316] underline cursor-pointer"
+                >
+                  {forgotMethod === 'email' ? t('auth.forgotUseMfaToggle') : t('auth.forgotUseEmailToggle')}
+                </button>
+              </div>
+            </form>
+          )
         ) : (
           <>
             <div className="px-6 pt-4">

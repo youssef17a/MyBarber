@@ -18,8 +18,11 @@ import {
   verifySessionToken,
   signMfaTicket,
   verifyMfaTicket,
-  signRegMfaTicket,
-  verifyRegMfaTicket,
+  signRegEmailTicket,
+  verifyRegEmailTicket,
+  generateSixDigitCode,
+  hashEmailOtpCode,
+  verifyEmailOtpCode,
   encryptSecret,
   decryptSecret,
   getStripeClient,
@@ -264,7 +267,7 @@ async function trySendInvitationEmail(params: {
     `Has recibido una invitación del administrador de MYBARBER (${activeDomain}) para unirte como ${roleLabel}.`,
     ...(cleanMsg ? ['', `Mensaje del administrador: ${cleanMsg}`] : []),
     ``,
-    `Completa tu registro con verificación MFA en este enlace:`,
+    `Completa tu registro verificando tu correo electrónico en este enlace:`,
     params.inviteUrl,
     ``,
     `Este enlace caduca en 7 días.`,
@@ -293,7 +296,7 @@ async function trySendInvitationEmail(params: {
         <span style="word-break: break-all; color: #121316;">${escapeHtml(params.inviteUrl)}</span>
       </p>
       <p style="margin: 16px 0 0; font-size: 11px; color: #8A8F99;">
-        Por seguridad, el registro incluye configuración de verificación en dos pasos (MFA). Enlace válido durante 7 días.
+        Al registrarte recibirás un código de verificación por correo (y podrás activar MFA opcional desde tu panel). Enlace válido durante 7 días.
       </p>
     </div>
   `.trim();
@@ -380,7 +383,7 @@ async function trySendApprovalStatusEmail(params: {
     bodyLines = [
       `Hola ${params.fullName},`,
       `El administrador de MYBARBER ha aprobado tu solicitud como ${roleLabel}${businessRef}.`,
-      `Ya puedes iniciar sesión con tu correo y tu código MFA en ${baseUrl} para configurar tus servicios y métodos de pago presenciales.`,
+      `Ya puedes iniciar sesión con tu correo y contraseña en ${baseUrl} para configurar tus servicios y métodos de pago presenciales.`,
     ];
   } else if (params.status === 'approved_onboarding') {
     subject = `Alta activada en MYBARBER`;
@@ -435,6 +438,108 @@ async function trySendApprovalStatusEmail(params: {
     return { sent: true, error: '' };
   } catch (err) {
     return { sent: false, error: (err as Error).message || 'No se pudo enviar el correo SMTP.' };
+  }
+}
+
+async function trySendOtpEmail(params: {
+  toEmail: string;
+  code: string;
+  purpose: 'register' | 'password_reset';
+  fullName?: string;
+}): Promise<{ sent: boolean; smtpConfigured: boolean; error: string }> {
+  const cfg = db.prepare('SELECT * FROM smtp_settings WHERE id = 1').get() as
+    | {
+        host: string;
+        port: number;
+        username: string;
+        encrypted_password: string;
+        encryption: string;
+        from_address: string;
+        from_name: string;
+      }
+    | undefined;
+
+  if (!cfg || !cfg.host) {
+    return {
+      sent: false,
+      smtpConfigured: false,
+      error: 'El servicio de correo SMTP aún no está configurado en el servidor.',
+    };
+  }
+  const pass = decryptSecret(cfg.encrypted_password);
+  if (cfg.username && cfg.encrypted_password && !pass) {
+    return {
+      sent: false,
+      smtpConfigured: true,
+      error: 'La contraseña SMTP guardada no pudo descifrarse.',
+    };
+  }
+
+  const runtimeCfg = getPlatformConfig();
+  const activeDomain = runtimeCfg.server_domain || SERVER_DOMAIN;
+  const greetingName = (params.fullName || '').trim() || 'usuario';
+  const isRegister = params.purpose === 'register';
+  const subject = isRegister
+    ? `Tu código de verificación MYBARBER: ${params.code}`
+    : `Código para restablecer tu contraseña en MYBARBER: ${params.code}`;
+  const heading = isRegister ? 'Confirma tu correo electrónico' : 'Restablecer contraseña';
+  const intro = isRegister
+    ? `Hola ${greetingName}, introduce este código de 6 dígitos en MYBARBER (${activeDomain}) para confirmar tu correo y completar tu registro:`
+    : `Hola ${greetingName}, recibimos una solicitud para restablecer tu contraseña en MYBARBER (${activeDomain}). Introduce este código de 6 dígitos:`;
+
+  const textBody = [
+    intro,
+    '',
+    `Código de verificación: ${params.code}`,
+    '',
+    'Este código caduca en 15 minutos. Si no realizaste esta solicitud, ignora este mensaje.',
+    '',
+    'Equipo MYBARBER',
+  ].join('\n');
+
+  const htmlBody = `
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 540px; margin: 0 auto; padding: 24px; color: #121316; background: #ffffff; border: 1px solid #E6E5E1; border-radius: 12px;">
+      <h2 style="margin: 0 0 12px; font-size: 20px; color: #121316;">${escapeHtml(heading)}</h2>
+      <p style="margin: 0 0 16px; font-size: 14px; line-height: 1.5; color: #525866;">${escapeHtml(intro)}</p>
+      <div style="margin: 18px 0; padding: 16px; background: #FAF7F2; border: 1px solid #E8DFD1; border-radius: 10px; text-align: center;">
+        <span style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 28px; font-weight: 700; letter-spacing: 8px; color: #121316;">
+          ${escapeHtml(params.code)}
+        </span>
+      </div>
+      <p style="margin: 0 0 8px; font-size: 12px; color: #525866;">
+        Este código es válido durante <strong>15 minutos</strong> y tiene un máximo de 5 intentos.
+      </p>
+      <p style="margin: 14px 0 0; font-size: 11px; color: #8A8F99;">
+        Si no solicitaste este código, puedes ignorar este correo de forma segura. · ${escapeHtml(activeDomain)}
+      </p>
+    </div>
+  `.trim();
+
+  try {
+    const transporter = nodemailer.createTransport({
+      host: cfg.host,
+      port: cfg.port,
+      secure: cfg.encryption === 'ssl' || cfg.port === 465,
+      requireTLS: cfg.encryption === 'tls',
+      connectionTimeout: 10000,
+      greetingTimeout: 10000,
+      socketTimeout: 15000,
+      auth: cfg.username ? { user: cfg.username, pass } : undefined,
+    });
+    await transporter.sendMail({
+      from: `"${cfg.from_name || 'MYBARBER'}" <${cfg.from_address || cfg.username || `no-reply@${activeDomain}`}>`,
+      to: params.toEmail,
+      subject,
+      text: textBody,
+      html: htmlBody,
+    });
+    return { sent: true, smtpConfigured: true, error: '' };
+  } catch (err) {
+    return {
+      sent: false,
+      smtpConfigured: true,
+      error: (err as Error).message || 'No se pudo enviar el correo SMTP.',
+    };
   }
 }
 
@@ -700,16 +805,15 @@ export function createApiRouter() {
     const nowIso = new Date().toISOString();
     db.prepare('DELETE FROM pending_registrations WHERE expires_at <= ?').run(nowIso);
 
-    const secret = generateBase32Secret(20);
-    const otpauthUri = buildOtpAuthUri(cleanEmail, secret, 'MYBARBER');
-    const qrDataUrl = await generateQrDataUrl(otpauthUri);
     const pendingId = `preg_${crypto.randomUUID()}`;
+    const emailCode = generateSixDigitCode();
+    const emailCodeHash = hashEmailOtpCode(pendingId, emailCode);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
 
     db.prepare(
       `INSERT INTO pending_registrations (
-        id, email, password_hash, full_name, phone, role, shop_name, city, address_line, postal_code, specialties_json, secret_encrypted, invite_token, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        id, email, password_hash, full_name, phone, role, shop_name, city, address_line, postal_code, specialties_json, secret_encrypted, email_code_hash, email_code_attempts, invite_token, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?)
       ON CONFLICT(email) DO UPDATE SET
         id = excluded.id,
         password_hash = excluded.password_hash,
@@ -721,7 +825,9 @@ export function createApiRouter() {
         address_line = excluded.address_line,
         postal_code = excluded.postal_code,
         specialties_json = excluded.specialties_json,
-        secret_encrypted = excluded.secret_encrypted,
+        secret_encrypted = '',
+        email_code_hash = excluded.email_code_hash,
+        email_code_attempts = 0,
         invite_token = excluded.invite_token,
         expires_at = excluded.expires_at,
         created_at = excluded.created_at`
@@ -737,37 +843,102 @@ export function createApiRouter() {
       (addressLine || '').trim(),
       (postalCode || '28001').trim(),
       JSON.stringify(specialties && specialties.length ? specialties : ['Degradados', 'Barba']),
-      encryptSecret(secret),
+      emailCodeHash,
       validInviteToken,
       expiresAt,
       nowIso
     );
 
-    const regTicket = signRegMfaTicket(pendingId);
+    const mailResult = await trySendOtpEmail({
+      toEmail: cleanEmail,
+      code: emailCode,
+      purpose: 'register',
+      fullName: fullName.trim(),
+    });
+    if (!mailResult.sent) {
+      db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(pendingId);
+      res.status(mailResult.smtpConfigured ? 502 : 503).json({
+        error: mailResult.smtpConfigured
+          ? `No se pudo enviar el código de verificación a ${cleanEmail}: ${mailResult.error}`
+          : 'El servicio de correo SMTP aún no está configurado en la plataforma. Configúralo en Superadmin para enviar códigos de verificación.',
+      });
+      return;
+    }
+
+    const regTicket = signRegEmailTicket(pendingId);
     res.json({
-      mfaSetupRequired: true,
+      emailVerificationRequired: true,
       regTicket,
-      qrDataUrl,
-      manualSecret: secret,
       email: cleanEmail,
+      expiresInMinutes: 15,
     });
   });
 
-  router.post('/auth/register/verify-mfa', async (req, res) => {
-    if (!checkAuthRateLimit(`reg_mfa:${req.ip}`, 15, 10 * 60 * 1000)) {
+  router.post('/auth/register/resend-code', async (req, res) => {
+    if (!checkAuthRateLimit(`reg_resend:${req.ip}`, 5, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Has solicitado demasiados reenvíos. Espera unos minutos.' });
+      return;
+    }
+
+    const { regTicket } = req.body as { regTicket?: string };
+    const verifiedTicket = regTicket ? verifyRegEmailTicket(regTicket.trim()) : null;
+    if (!verifiedTicket) {
+      res.status(401).json({ error: 'La sesión de registro ha expirado. Vuelve a enviar tus datos.' });
+      return;
+    }
+
+    const pending = db
+      .prepare('SELECT id, email, full_name, expires_at FROM pending_registrations WHERE id = ?')
+      .get(verifiedTicket.pendingId) as
+      | { id: string; email: string; full_name: string; expires_at: string }
+      | undefined;
+
+    if (!pending || pending.expires_at <= new Date().toISOString()) {
+      res.status(401).json({ error: 'El registro pendiente ha expirado. Inicia el registro de nuevo.' });
+      return;
+    }
+
+    const newCode = generateSixDigitCode();
+    const newHash = hashEmailOtpCode(pending.id, newCode);
+    const nextExpires = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+    const mailResult = await trySendOtpEmail({
+      toEmail: pending.email,
+      code: newCode,
+      purpose: 'register',
+      fullName: pending.full_name,
+    });
+    if (!mailResult.sent) {
+      res.status(mailResult.smtpConfigured ? 502 : 503).json({
+        error: mailResult.smtpConfigured
+          ? `No se pudo reenviar el código: ${mailResult.error}`
+          : 'El servicio de correo SMTP no está configurado.',
+      });
+      return;
+    }
+
+    db.prepare(
+      'UPDATE pending_registrations SET email_code_hash = ?, email_code_attempts = 0, expires_at = ? WHERE id = ?'
+    ).run(newHash, nextExpires, pending.id);
+
+    res.json({ ok: true, email: pending.email });
+  });
+
+  router.post('/auth/register/verify-email', async (req, res) => {
+    if (!checkAuthRateLimit(`reg_email:${req.ip}`, 15, 10 * 60 * 1000)) {
       res.status(429).json({ error: 'Demasiados intentos de verificación. Espera unos minutos.' });
       return;
     }
 
     const { regTicket, code } = req.body as { regTicket?: string; code?: string };
     if (!regTicket || !code || !code.trim()) {
-      res.status(400).json({ error: 'Introduce el código de verificación MFA de 6 dígitos.' });
+      res.status(400).json({ error: 'Introduce el código de verificación de 6 dígitos enviado a tu correo.' });
       return;
     }
 
-    const verifiedTicket = verifyRegMfaTicket(regTicket.trim());
+    const verifiedTicket = verifyRegEmailTicket(regTicket.trim());
     if (!verifiedTicket) {
-      res.status(401).json({ error: 'La sesión de registro MFA ha expirado. Vuelve a enviar tus datos.' });
+      res.status(401).json({ error: 'La sesión de registro ha expirado. Vuelve a enviar tus datos.' });
       return;
     }
 
@@ -786,7 +957,8 @@ export function createApiRouter() {
           address_line: string;
           postal_code: string;
           specialties_json: string;
-          secret_encrypted: string;
+          email_code_hash: string;
+          email_code_attempts: number;
           invite_token?: string;
           expires_at: string;
         }
@@ -797,9 +969,21 @@ export function createApiRouter() {
       return;
     }
 
-    const secret = decryptSecret(pending.secret_encrypted);
-    if (!verifyTotpCode(secret, code.trim(), 1)) {
-      res.status(401).json({ error: 'Código MFA de 6 dígitos incorrecto o caducado. Verifica la hora de tu app autenticadora.' });
+    if ((pending.email_code_attempts || 0) >= 5) {
+      db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(pending.id);
+      res.status(401).json({ error: 'Has superado el máximo de intentos. Inicia el registro de nuevo.' });
+      return;
+    }
+
+    if (!verifyEmailOtpCode(pending.id, code.trim(), pending.email_code_hash)) {
+      const nextAttempts = (pending.email_code_attempts || 0) + 1;
+      if (nextAttempts >= 5) {
+        db.prepare('DELETE FROM pending_registrations WHERE id = ?').run(pending.id);
+        res.status(401).json({ error: 'Código incorrecto. Se agotaron los intentos, vuelve a registrarte.' });
+        return;
+      }
+      db.prepare('UPDATE pending_registrations SET email_code_attempts = ? WHERE id = ?').run(nextAttempts, pending.id);
+      res.status(401).json({ error: 'El código de 6 dígitos es incorrecto. Revisa tu bandeja de entrada.' });
       return;
     }
 
@@ -812,7 +996,6 @@ export function createApiRouter() {
 
     const userId = `usr_${crypto.randomUUID()}`;
     const now = new Date().toISOString();
-    const { plain: recoveryPlain, hashes: recoveryHashes } = generateRecoveryCodes(8);
     const requiresApproval = pending.role === 'barbershop_admin' || pending.role === 'independent_pro';
     const approvalStatus = requiresApproval ? 'pending' : 'approved';
     const isActiveVal = requiresApproval ? 0 : 1;
@@ -836,11 +1019,6 @@ export function createApiRouter() {
         now,
         now
       );
-
-      db.prepare(
-        `INSERT INTO user_mfa (user_id, enabled, secret_encrypted, recovery_codes_json, verified_at, updated_at)
-         VALUES (?, 1, ?, ?, ?, ?)`
-      ).run(userId, pending.secret_encrypted, JSON.stringify(recoveryHashes), now, now);
 
       if (pending.role === 'barbershop_admin') {
         const sName = (pending.shop_name || `${pending.full_name} Barbería`).trim();
@@ -945,13 +1123,13 @@ export function createApiRouter() {
           invited: Boolean(pending.invite_token),
         });
       } else {
-        notifyUser(userId, 'welcome', 'Bienvenido a MYBARBER', `Tu cuenta ha sido activada con verificación MFA en ${SERVER_DOMAIN}.`);
-        logAudit(userId, 'register_mfa', 'user', userId, null, { role: pending.role, invited: Boolean(pending.invite_token) });
+        notifyUser(userId, 'welcome', 'Bienvenido a MYBARBER', `Tu cuenta ha sido verificada por correo en ${SERVER_DOMAIN}.`);
+        logAudit(userId, 'register_email_verified', 'user', userId, null, { role: pending.role, invited: Boolean(pending.invite_token) });
       }
       db.exec('COMMIT');
     } catch {
       db.exec('ROLLBACK');
-      res.status(500).json({ error: 'No se pudo completar el registro con MFA.' });
+      res.status(500).json({ error: 'No se pudo completar el registro.' });
       return;
     }
 
@@ -974,10 +1152,9 @@ export function createApiRouter() {
           phone: pending.phone,
           role: pending.role,
           loyaltyPoints: 0,
-          mfaEnabled: true,
+          mfaEnabled: false,
           approvalStatus: 'pending',
         },
-        recoveryCodes: recoveryPlain,
       });
       return;
     }
@@ -992,10 +1169,153 @@ export function createApiRouter() {
         phone: pending.phone,
         role: pending.role,
         loyaltyPoints: 0,
-        mfaEnabled: true,
+        mfaEnabled: false,
         approvalStatus: 'approved',
       },
-      recoveryCodes: recoveryPlain,
+    });
+  });
+
+  router.post('/auth/forgot-password/request', async (req, res) => {
+    const { email } = req.body as { email?: string };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
+      res.status(400).json({ error: 'Introduce un correo electrónico válido.' });
+      return;
+    }
+    if (!checkAuthRateLimit(`forgot_req:${req.ip}:${cleanEmail}`, 5, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Demasiadas solicitudes de recuperación. Espera 15 minutos.' });
+      return;
+    }
+
+    const smtpCfg = db.prepare('SELECT host FROM smtp_settings WHERE id = 1').get() as { host?: string } | undefined;
+    if (!smtpCfg || !smtpCfg.host) {
+      res.status(503).json({
+        error: 'El servicio de correo SMTP aún no está configurado en la plataforma. Configúralo en Superadmin para enviar códigos.',
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    db.prepare('DELETE FROM email_verification_codes WHERE expires_at <= ?').run(nowIso);
+
+    const user = db
+      .prepare('SELECT id, email, full_name, is_active, approval_status FROM users WHERE email = ?')
+      .get(cleanEmail) as
+      | { id: string; email: string; full_name: string; is_active: number; approval_status?: string }
+      | undefined;
+
+    if (user && user.is_active && user.approval_status !== 'pending' && user.approval_status !== 'rejected') {
+      const codeId = `evc_${crypto.randomUUID()}`;
+      const code = generateSixDigitCode();
+      const codeHash = hashEmailOtpCode(codeId, code);
+      const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+
+      db.prepare(
+        `UPDATE email_verification_codes
+         SET consumed_at = ?
+         WHERE email = ? AND purpose = 'password_reset' AND consumed_at IS NULL`
+      ).run(nowIso, cleanEmail);
+
+      db.prepare(
+        `INSERT INTO email_verification_codes (id, user_id, email, purpose, code_hash, attempts, expires_at, created_at)
+         VALUES (?, ?, ?, 'password_reset', ?, 0, ?, ?)`
+      ).run(codeId, user.id, cleanEmail, codeHash, expiresAt, nowIso);
+
+      const mailRes = await trySendOtpEmail({
+        toEmail: cleanEmail,
+        code,
+        purpose: 'password_reset',
+        fullName: user.full_name,
+      });
+      if (!mailRes.sent) {
+        db.prepare('DELETE FROM email_verification_codes WHERE id = ?').run(codeId);
+        res.status(502).json({
+          error: `No se pudo enviar el código de recuperación: ${mailRes.error}`,
+        });
+        return;
+      }
+      logAudit(user.id, 'password_reset_email_sent', 'user', user.id, 'Código enviado por correo');
+    }
+
+    res.json({
+      ok: true,
+      message: 'Si existe una cuenta activa con ese correo, hemos enviado un código de 6 dígitos (válido durante 15 minutos).',
+    });
+  });
+
+  router.post('/auth/forgot-password/confirm', (req, res) => {
+    const { email, code, newPassword } = req.body as { email?: string; code?: string; newPassword?: string };
+    const cleanEmail = (email || '').trim().toLowerCase();
+    if (!checkAuthRateLimit(`forgot_confirm:${req.ip}:${cleanEmail}`, 10, 15 * 60 * 1000)) {
+      res.status(429).json({ error: 'Demasiados intentos de verificación. Espera 15 minutos.' });
+      return;
+    }
+
+    if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || !code || !code.trim() || !newPassword || newPassword.length < 6) {
+      res.status(400).json({ error: 'Indica tu correo, el código de 6 dígitos recibido y una nueva contraseña (mínimo 6 caracteres).' });
+      return;
+    }
+
+    const user = db
+      .prepare('SELECT id, email, is_active, approval_status FROM users WHERE email = ?')
+      .get(cleanEmail) as { id: string; email: string; is_active: number; approval_status?: string } | undefined;
+
+    if (!user || !user.is_active || user.approval_status === 'pending' || user.approval_status === 'rejected') {
+      res.status(401).json({ error: 'Código incorrecto o caducado.' });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const row = db
+      .prepare(
+        `SELECT id, code_hash, attempts, expires_at
+         FROM email_verification_codes
+         WHERE email = ? AND user_id = ? AND purpose = 'password_reset' AND consumed_at IS NULL AND expires_at > ?
+         ORDER BY created_at DESC
+         LIMIT 1`
+      )
+      .get(cleanEmail, user.id, nowIso) as
+      | { id: string; code_hash: string; attempts: number; expires_at: string }
+      | undefined;
+
+    if (!row || row.attempts >= 5) {
+      res.status(401).json({ error: 'Código incorrecto o caducado. Solicita uno nuevo.' });
+      return;
+    }
+
+    if (!verifyEmailOtpCode(row.id, code.trim(), row.code_hash)) {
+      const nextAttempts = row.attempts + 1;
+      if (nextAttempts >= 5) {
+        db.prepare('UPDATE email_verification_codes SET attempts = ?, consumed_at = ? WHERE id = ?').run(nextAttempts, nowIso, row.id);
+        res.status(401).json({ error: 'Código incorrecto. Has superado los intentos permitidos; solicita un código nuevo.' });
+        return;
+      }
+      db.prepare('UPDATE email_verification_codes SET attempts = ? WHERE id = ?').run(nextAttempts, row.id);
+      res.status(401).json({ error: 'El código de 6 dígitos es incorrecto o ha caducado.' });
+      return;
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('UPDATE email_verification_codes SET consumed_at = ? WHERE id = ?').run(nowIso, row.id);
+      db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(newPassword), user.id);
+      notifyUser(
+        user.id,
+        'security_alert',
+        'Contraseña restablecida por correo',
+        'Tu contraseña ha sido actualizada tras verificar el código enviado a tu correo electrónico.'
+      );
+      logAudit(user.id, 'password_reset_email_code', 'user', user.id, 'Contraseña restablecida mediante código al correo');
+      db.exec('COMMIT');
+    } catch {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: 'No se pudo actualizar la contraseña.' });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      message: 'Contraseña restablecida correctamente. Ya puedes iniciar sesión con tu nueva contraseña.',
     });
   });
 
@@ -1026,7 +1346,7 @@ export function createApiRouter() {
       .get(user.id) as { enabled: number; secret_encrypted: string; recovery_codes_json: string } | undefined;
 
     if (!mfa || !mfa.enabled) {
-      res.status(400).json({ error: 'Esta cuenta no tiene MFA activado. Si eres comercio/cliente, contacta con soporte para restablecerla.' });
+      res.status(400).json({ error: 'Esta cuenta no tiene MFA activado. Usa la recuperación mediante código al correo.' });
       return;
     }
 

@@ -36,21 +36,35 @@ export function buildOpenApiSpec() {
       '/auth/register': {
         post: {
           tags: ['Autenticación'],
-          summary: 'Iniciar registro con generación obligatoria de código QR / secreto MFA',
-          responses: { '200': { description: 'Ticket MFA de registro y código QR emitidos' } },
+          summary: 'Iniciar registro enviando un código de 6 dígitos al correo electrónico',
+          responses: { '200': { description: 'Código enviado al correo y ticket de registro emitido' } },
         },
       },
-      '/auth/register/verify-mfa': {
+      '/auth/register/verify-email': {
         post: {
           tags: ['Autenticación'],
-          summary: 'Confirmar código TOTP de 6 dígitos para completar el alta con MFA activo',
-          responses: { '201': { description: 'Usuario creado, MFA activado y sesión emitida' } },
+          summary: 'Confirmar código de 6 dígitos recibido por correo para completar el registro (MFA opcional)',
+          responses: { '201': { description: 'Usuario creado tras verificar su correo electrónico' } },
         },
       },
-      '/auth/forgot-password/mfa-reset': {
+      '/auth/register/resend-code': {
         post: {
           tags: ['Autenticación'],
-          summary: 'Restablecer contraseña olvidada verificando código TOTP MFA o código de recuperación',
+          summary: 'Reenviar código de verificación de registro al correo electrónico',
+          responses: { '200': { description: 'Nuevo código enviado por correo' } },
+        },
+      },
+      '/auth/forgot-password/request': {
+        post: {
+          tags: ['Autenticación'],
+          summary: 'Solicitar código de 6 dígitos al correo para restablecer contraseña',
+          responses: { '200': { description: 'Solicitud procesada y código enviado por correo si procede' } },
+        },
+      },
+      '/auth/forgot-password/confirm': {
+        post: {
+          tags: ['Autenticación'],
+          summary: 'Confirmar código recibido por correo y guardar nueva contraseña',
           responses: { '200': { description: 'Contraseña restablecida correctamente' } },
         },
       },

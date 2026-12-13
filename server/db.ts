@@ -417,11 +417,28 @@ export function initDatabase(): void {
       address_line TEXT DEFAULT '',
       postal_code TEXT DEFAULT '28001',
       specialties_json TEXT DEFAULT '["Degradados","Barba"]',
-      secret_encrypted TEXT NOT NULL,
+      secret_encrypted TEXT NOT NULL DEFAULT '',
+      email_code_hash TEXT NOT NULL DEFAULT '',
+      email_code_attempts INTEGER NOT NULL DEFAULT 0,
       invite_token TEXT DEFAULT '',
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS email_verification_codes (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+      email TEXT NOT NULL,
+      purpose TEXT NOT NULL,
+      code_hash TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      expires_at TEXT NOT NULL,
+      consumed_at TEXT,
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_email_codes_lookup
+      ON email_verification_codes(email, purpose, consumed_at);
 
     CREATE TABLE IF NOT EXISTS platform_invitations (
       id TEXT PRIMARY KEY,
@@ -461,6 +478,8 @@ export function initDatabase(): void {
 
   const safeAlterStatements = [
     `ALTER TABLE pending_registrations ADD COLUMN invite_token TEXT DEFAULT ''`,
+    `ALTER TABLE pending_registrations ADD COLUMN email_code_hash TEXT NOT NULL DEFAULT ''`,
+    `ALTER TABLE pending_registrations ADD COLUMN email_code_attempts INTEGER NOT NULL DEFAULT 0`,
     `ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'`,
     `ALTER TABLE barbershops ADD COLUMN accepted_payment_methods_json TEXT NOT NULL DEFAULT '["cash","card","bizum"]'`,
     `ALTER TABLE barbershops ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'`,

@@ -130,6 +130,24 @@ export function buildOpenApiSpec() {
       '/superadmin/invitations': {
         post: { tags: ['Superadministrador'], security: [{ bearerAuth: [] }], summary: 'Enviar invitación por correo para Cliente, Barbería o Peluquero a domicilio', responses: { '201': { description: 'Invitación registrada y enviada' } } },
       },
+      '/legal/info': {
+        get: { tags: ['RGPD y Legal'], summary: 'Información pública del Responsable del Tratamiento y versiones legales vigentes', responses: { '200': { description: 'Datos legales públicos' } } },
+      },
+      '/gdpr/summary': {
+        get: { tags: ['RGPD y Legal'], security: [{ bearerAuth: [] }], summary: 'Estado de consentimientos e historial RGPD del usuario autenticado', responses: { '200': { description: 'Resumen RGPD' } } },
+      },
+      '/gdpr/accept-policy': {
+        post: { tags: ['RGPD y Legal'], security: [{ bearerAuth: [] }], summary: 'Aceptar versión vigente de Política de Privacidad y Condiciones', responses: { '200': { description: 'Consentimiento registrado' } } },
+      },
+      '/gdpr/consents': {
+        patch: { tags: ['RGPD y Legal'], security: [{ bearerAuth: [] }], summary: 'Otorgar o revocar consentimientos opcionales (comunicaciones comerciales)', responses: { '200': { description: 'Preferencia actualizada' } } },
+      },
+      '/gdpr/export': {
+        get: { tags: ['RGPD y Legal'], security: [{ bearerAuth: [] }], summary: 'Exportación completa de datos personales en JSON (Art. 15 y 20 RGPD)', responses: { '200': { description: 'Archivo JSON de portabilidad' } } },
+      },
+      '/gdpr/account': {
+        delete: { tags: ['RGPD y Legal'], security: [{ bearerAuth: [] }], summary: 'Ejercicio del derecho de supresión/olvido (Art. 17 RGPD)', responses: { '200': { description: 'Cuenta y datos personales suprimidos' } } },
+      },
     },
   };
 }

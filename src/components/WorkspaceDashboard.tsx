@@ -13,6 +13,7 @@ import {
   MessageSquare,
   Phone,
   Play,
+  Scale,
   Scissors,
   Server,
   ShieldAlert,
@@ -31,6 +32,8 @@ import {
   BookingRow,
   ChatLaunchTarget,
   CommissionRule,
+  GdprConsentLogRow,
+  GdprStats,
   PaymentMethodCode,
   PaymentRecord,
   PendingApprovalRow,
@@ -41,6 +44,7 @@ import { useI18n } from '../lib/i18n';
 import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
 import { ChatWorkspace } from './ChatWorkspace';
 import { SecurityMfaPanel } from './SecurityMfaPanel';
+import { PrivacyGdprPanel } from './PrivacyGdprPanel';
 import { SuperFinanceCenter, SuperFinanceTab } from './SuperFinanceCenter';
 import { AdminInvitationsCard, PlatformInvitationRow } from './AdminInvitationsCard';
 import {
@@ -110,7 +114,19 @@ export function WorkspaceDashboard({
       refunded_cents: number;
     };
     bookingKpis: { total: number; completed: number; canceled: number; home_services: number };
-    users: Array<{ id: string; email: string; full_name: string; phone?: string | null; role: string; approval_status?: string; is_active: number; mfa_enabled?: number }>;
+    users: Array<{
+      id: string;
+      email: string;
+      full_name: string;
+      phone?: string | null;
+      role: string;
+      approval_status?: string;
+      is_active: number;
+      mfa_enabled?: number;
+      gdpr_consent_at?: string | null;
+      privacy_policy_version?: string | null;
+      marketing_consent?: number;
+    }>;
     barbershops: Array<{ id: string; name: string; slug: string; plan_code: string; subscription_status?: string; status: string; rating_avg: number }>;
     professionals: Array<{ id: string; display_name: string; home_base_city: string; is_verified: number; completed_services_count: number }>;
     pendingApprovals?: PendingApprovalRow[];
@@ -120,6 +136,8 @@ export function WorkspaceDashboard({
     payments?: PaymentRecord[];
     reports: Array<{ id: string; target_type: string; target_id: string; reason: string; status: string; reporter_name: string }>;
     auditLogs: Array<{ id: string; actor_email: string; action: string; entity_type: string; reason: string | null; created_at: string }>;
+    gdprConsentLogs?: GdprConsentLogRow[];
+    gdprStats?: GdprStats;
     invitations?: PlatformInvitationRow[];
     smtp: { host: string; port: number; username: string; hasPassword: boolean; encryption: string; from_address: string; from_name: string };
     emailTemplates: Array<{ code: string; name: string; subject: string; body: string; updated_at: string }>;
@@ -150,6 +168,12 @@ export function WorkspaceDashboard({
   const [cfgCurrency, setCfgCurrency] = useState('EUR');
   const [cfgStorageDriver, setCfgStorageDriver] = useState('local');
   const [cfgHoldMinutes, setCfgHoldMinutes] = useState('15');
+  const [cfgControllerName, setCfgControllerName] = useState('MYBARBER');
+  const [cfgTaxId, setCfgTaxId] = useState('');
+  const [cfgLegalAddress, setCfgLegalAddress] = useState('España');
+  const [cfgDpoEmail, setCfgDpoEmail] = useState(`privacidad@${SERVER_DOMAIN}`);
+  const [cfgRetentionMonths, setCfgRetentionMonths] = useState('36');
+  const [cfgPrivacyVersion, setCfgPrivacyVersion] = useState('2026-12-v1');
   const [copiedCmdKey, setCopiedCmdKey] = useState<string | null>(null);
   const [openApiSpec, setOpenApiSpec] = useState<{
     openapi: string;
@@ -212,6 +236,12 @@ export function WorkspaceDashboard({
           setCfgCurrency(saRes.platformSettings.default_currency || 'EUR');
           setCfgStorageDriver(saRes.platformSettings.storage_driver || 'local');
           setCfgHoldMinutes(saRes.platformSettings.reservation_hold_minutes || '15');
+          setCfgControllerName(saRes.platformSettings.legal_controller_name || 'MYBARBER');
+          setCfgTaxId(saRes.platformSettings.legal_tax_id || '');
+          setCfgLegalAddress(saRes.platformSettings.legal_address || 'España');
+          setCfgDpoEmail(saRes.platformSettings.legal_dpo_email || `privacidad@${dom}`);
+          setCfgRetentionMonths(saRes.platformSettings.legal_retention_months || '36');
+          setCfgPrivacyVersion(saRes.platformSettings.privacy_policy_version || '2026-12-v1');
         }
         apiFetch<{ openapi: string; paths: Record<string, Record<string, { tags?: string[]; summary?: string }>> }>('/openapi.json')
           .then(setOpenApiSpec)
@@ -377,6 +407,7 @@ export function WorkspaceDashboard({
           { id: 'super_audit', label: t('dash.menu.super_audit'), icon: Users },
           { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
           { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
+          { id: 'privacy_gdpr', label: t('dash.menu.privacy_gdpr'), icon: Scale },
         ]
       : user.role === 'barbershop_admin'
       ? [
@@ -388,6 +419,7 @@ export function WorkspaceDashboard({
           { id: 'shop_billing', label: t('dash.menu.shop_billing'), icon: CreditCard },
           { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
           { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
+          { id: 'privacy_gdpr', label: t('dash.menu.privacy_gdpr'), icon: Scale },
         ]
       : user.role === 'barber' || user.role === 'independent_pro'
       ? [
@@ -398,6 +430,7 @@ export function WorkspaceDashboard({
           { id: 'pro_reviews', label: t('dash.menu.pro_reviews'), icon: Star },
           { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
           { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
+          { id: 'privacy_gdpr', label: t('dash.menu.privacy_gdpr'), icon: Scale },
         ]
       : [
           { id: 'client_bookings', label: t('dash.menu.client_bookings'), icon: Calendar },
@@ -406,6 +439,7 @@ export function WorkspaceDashboard({
           { id: 'client_loyalty', label: t('dash.menu.client_loyalty'), icon: Star },
           { id: 'messages', label: t('dash.menu.messages'), icon: MessageSquare },
           { id: 'security_mfa', label: t('dash.menu.security_mfa'), icon: ShieldCheck },
+          { id: 'privacy_gdpr', label: t('dash.menu.privacy_gdpr'), icon: Scale },
         ];
 
   return (
@@ -488,6 +522,26 @@ export function WorkspaceDashboard({
           {statusMsg && <div className="p-3 bg-emerald-50 border border-emerald-200 text-[#15803D] text-xs font-medium rounded-lg">{statusMsg}</div>}
           {errorMsg && <div className="p-3 bg-red-50 border border-red-200 text-[#DC2626] text-xs font-medium rounded-lg">{errorMsg}</div>}
 
+          {section !== 'privacy_gdpr' &&
+            user.currentPrivacyVersion &&
+            (!user.gdprConsentAt || user.privacyPolicyVersion !== user.currentPrivacyVersion) && (
+              <div className="p-3.5 bg-[#FAF7F2] border border-[#E8DFD1] rounded-xl flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div>
+                  <p className="font-semibold text-[#121316]">
+                    {t('gdpr.reconsentTitle', { version: user.currentPrivacyVersion })}
+                  </p>
+                  <p className="text-[#525866]">{t('gdpr.reconsentDesc')}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSection('privacy_gdpr')}
+                  className="px-3 py-1.5 bg-[#121316] text-white font-medium rounded-lg hover:bg-[#272A30] cursor-pointer shrink-0"
+                >
+                  {t('dash.menu.privacy_gdpr')}
+                </button>
+              </div>
+            )}
+
           {/* CLIENT SECTIONS */}
           {section.startsWith('client_') && (
             <ClientWorkspacePanels
@@ -526,6 +580,17 @@ export function WorkspaceDashboard({
             <SecurityMfaPanel
               user={user}
               onUserUpdate={(u) => onUserUpdate(u)}
+              notifyOk={notifyOk}
+              setErrorMsg={setErrorMsg}
+            />
+          )}
+
+          {/* PRIVACY & GDPR FOR ALL ROLES */}
+          {section === 'privacy_gdpr' && (
+            <PrivacyGdprPanel
+              user={user}
+              onUserUpdate={onUserUpdate}
+              onAccountDeleted={onExitToPublic}
               notifyOk={notifyOk}
               setErrorMsg={setErrorMsg}
             />
@@ -1237,6 +1302,41 @@ export function WorkspaceDashboard({
                   </div>
                 </div>
 
+                <div className="pt-3 border-t border-[#F0EFEA] space-y-3">
+                  <div>
+                    <p className="text-xs font-semibold text-[#121316]">Titularidad Legal y RGPD (Aviso Legal · Art. 13)</p>
+                    <p className="text-[11px] text-[#525866]">
+                      Estos datos se muestran automáticamente en la Política de Privacidad y Aviso Legal de {cfgDomain || SERVER_DOMAIN}.
+                    </p>
+                  </div>
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs text-[#525866] mb-1">Razón social / Responsable</label>
+                      <input type="text" value={cfgControllerName} onChange={(e) => setCfgControllerName(e.target.value)} placeholder="MYBARBER S.L." className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#525866] mb-1">NIF / CIF</label>
+                      <input type="text" value={cfgTaxId} onChange={(e) => setCfgTaxId(e.target.value)} placeholder="B12345678" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#525866] mb-1">Domicilio social</label>
+                      <input type="text" value={cfgLegalAddress} onChange={(e) => setCfgLegalAddress(e.target.value)} placeholder="Calle Ejemplo 10, Madrid" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#525866] mb-1">Email DPO / Privacidad</label>
+                      <input type="email" value={cfgDpoEmail} onChange={(e) => setCfgDpoEmail(e.target.value)} placeholder="privacidad@mybarber.es" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#525866] mb-1">Conservación datos (meses)</label>
+                      <input type="number" min={6} max={120} value={cfgRetentionMonths} onChange={(e) => setCfgRetentionMonths(e.target.value)} className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-[#525866] mb-1">Versión Política Privacidad</label>
+                      <input type="text" value={cfgPrivacyVersion} onChange={(e) => setCfgPrivacyVersion(e.target.value)} placeholder="2026-12-v1" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                    </div>
+                  </div>
+                </div>
+
                 <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#F0EFEA]">
                   <button
                     type="button"
@@ -1254,9 +1354,15 @@ export function WorkspaceDashboard({
                             defaultCurrency: cfgCurrency,
                             storageDriver: cfgStorageDriver,
                             reservationHoldMinutes: Number(cfgHoldMinutes),
+                            legalControllerName: cfgControllerName,
+                            legalTaxId: cfgTaxId,
+                            legalAddress: cfgLegalAddress,
+                            legalDpoEmail: cfgDpoEmail,
+                            legalRetentionMonths: Number(cfgRetentionMonths) || 36,
+                            privacyPolicyVersion: cfgPrivacyVersion,
                           }),
                         });
-                        notifyOk('Variables de plataforma y puerto HTTPS LAN guardados.');
+                        notifyOk('Variables de plataforma, titularidad legal y RGPD guardados.');
                         loadWorkspaceData();
                       } catch (err) {
                         setErrorMsg((err as Error).message);
@@ -1801,6 +1907,82 @@ export function WorkspaceDashboard({
                       );
                     })}
                 </div>
+              </div>
+
+              <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">
+                      <Scale className="w-4 h-4 text-[#9A6B2F]" /> Cumplimiento RGPD / LOPDGDD y Consentimientos
+                    </h2>
+                    <p className="text-xs text-[#525866]">
+                      Supervisión de consentimientos versionados, portabilidad, derecho al olvido y datos del responsable (ajustables en Servidor y SMTP).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setSection('super_smtp')}
+                    className="px-3 py-1.5 text-xs font-medium border border-[#D8D7D2] rounded-lg hover:border-[#121316] cursor-pointer"
+                  >
+                    Editar datos legales / NIF
+                  </button>
+                </div>
+
+                {superData.gdprStats && (
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Consentimiento registrado</p>
+                      <p className="font-mono-num text-lg font-bold text-[#121316] mt-0.5">
+                        {superData.gdprStats.consentedUsers} / {superData.gdprStats.totalUsers}
+                      </p>
+                    </div>
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Versión vigente</p>
+                      <p className="font-mono-num text-lg font-bold text-[#15803D] mt-0.5">
+                        {superData.gdprStats.currentPolicyUsers}
+                      </p>
+                    </div>
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Opt-in comunicaciones</p>
+                      <p className="font-mono-num text-lg font-bold text-[#9A6B2F] mt-0.5">
+                        {superData.gdprStats.marketingOptInUsers}
+                      </p>
+                    </div>
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Supresiones (Art. 17)</p>
+                      <p className="font-mono-num text-lg font-bold text-[#121316] mt-0.5">
+                        {superData.gdprStats.erasureCount}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid sm:grid-cols-2 gap-2 text-xs text-[#525866] p-3 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg">
+                  <span className="flex items-center gap-1.5 text-[#121316]"><Check className="w-3.5 h-3.5 text-[#15803D]" /> Aceptación obligatoria y trazabilidad de versión en registro</span>
+                  <span className="flex items-center gap-1.5 text-[#121316]"><Check className="w-3.5 h-3.5 text-[#15803D]" /> Banner LSSI-CE y configuración granular de cookies</span>
+                  <span className="flex items-center gap-1.5 text-[#121316]"><Check className="w-3.5 h-3.5 text-[#15803D]" /> Exportación JSON (Arts. 15 y 20) y borrado verificado (Art. 17)</span>
+                  <span className="flex items-center gap-1.5 text-[#121316]"><Check className="w-3.5 h-3.5 text-[#15803D]" /> Cifrado AES-256-GCM en secretos y MFA opcional</span>
+                </div>
+
+                {superData.gdprConsentLogs && superData.gdprConsentLogs.length > 0 && (
+                  <div className="divide-y divide-[#F0EFEA] max-h-56 overflow-y-auto text-xs">
+                    {superData.gdprConsentLogs.map((gl) => (
+                      <div key={gl.id} className="py-2 flex flex-wrap items-center justify-between gap-2">
+                        <span>
+                          <span className="font-medium text-[#121316]">{gl.subject_email || '—'}</span> ·{' '}
+                          <span className="font-mono-num text-[#525866]">{gl.consent_type}</span> ·{' '}
+                          <span className={gl.granted ? 'text-[#15803D] font-medium' : 'text-[#DC2626] font-medium'}>
+                            {gl.granted ? 'Aceptado' : 'Retirado/Suprimido'}
+                          </span>{' '}
+                          <span className="font-mono-num text-[#525866]">({gl.policy_version})</span>
+                        </span>
+                        <span className="font-mono-num text-[#525866] shrink-0">
+                          {new Date(gl.created_at).toLocaleString(intlLocale)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 space-y-3">

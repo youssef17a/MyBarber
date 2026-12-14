@@ -9,6 +9,9 @@ import {
   SERVER_DOMAIN,
   PUBLIC_HTTPS_PORT,
   PUBLIC_BASE_URL,
+  CURRENT_PRIVACY_VERSION,
+  CURRENT_TERMS_VERSION,
+  CURRENT_COOKIE_VERSION,
   PORTFOLIO_UPLOADS_DIR,
   PROFILE_UPLOADS_DIR,
   getLocalDateStr,
@@ -101,6 +104,31 @@ function notifyUser(userId: string, eventType: string, title: string, body: stri
   ).run(`ntf_${crypto.randomUUID()}`, userId, channel, eventType, title, body, new Date().toISOString());
 }
 
+function recordGdprConsent(params: {
+  userId?: string | null;
+  email: string;
+  consentType: 'privacy_terms' | 'marketing' | 'cookies' | 'portfolio_image';
+  granted: boolean;
+  policyVersion?: string;
+  ipAddress?: string;
+  userAgent?: string;
+}) {
+  db.prepare(
+    `INSERT INTO gdpr_consent_logs (id, user_id, subject_email, consent_type, granted, policy_version, ip_address, user_agent, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    `gcl_${crypto.randomUUID()}`,
+    params.userId ?? null,
+    params.email.trim().toLowerCase(),
+    params.consentType,
+    params.granted ? 1 : 0,
+    params.policyVersion || CURRENT_PRIVACY_VERSION,
+    (params.ipAddress || '').slice(0, 64),
+    (params.userAgent || '').slice(0, 220),
+    new Date().toISOString()
+  );
+}
+
 function getPlatformConfig(): Record<string, string> {
   const rows = db.prepare('SELECT key, value FROM platform_settings').all() as Array<{ key: string; value: string }>;
   const defaultAppUrl =
@@ -116,6 +144,12 @@ function getPlatformConfig(): Record<string, string> {
     storage_driver: 'local',
     reservation_hold_minutes: '15',
     map_provider: 'openstreetmap_leaflet',
+    legal_controller_name: 'MYBARBER',
+    legal_tax_id: '',
+    legal_address: 'España',
+    legal_dpo_email: `privacidad@${SERVER_DOMAIN}`,
+    legal_retention_months: '36',
+    privacy_policy_version: CURRENT_PRIVACY_VERSION,
   };
   for (const r of rows) {
     map[r.key] = r.value;
@@ -651,6 +685,24 @@ export function createApiRouter() {
     res.json({ ok: true, expiredPendingLocks: expired });
   });
 
+  router.get('/legal/info', (_req, res) => {
+    const cfg = getPlatformConfig();
+    const activeDomain = cfg.server_domain || SERVER_DOMAIN;
+    res.json({
+      domain: activeDomain,
+      appUrl: cfg.app_url || PUBLIC_BASE_URL,
+      controllerName: cfg.legal_controller_name || 'MYBARBER',
+      taxId: cfg.legal_tax_id || '',
+      address: cfg.legal_address || 'España',
+      dpoEmail: cfg.legal_dpo_email || `privacidad@${activeDomain}`,
+      retentionMonths: Number(cfg.legal_retention_months || 36),
+      privacyVersion: cfg.privacy_policy_version || CURRENT_PRIVACY_VERSION,
+      termsVersion: CURRENT_TERMS_VERSION,
+      cookieVersion: CURRENT_COOKIE_VERSION,
+      supervisoryAuthority: 'Agencia Española de Protección de Datos (AEPD — www.aepd.es)',
+    });
+  });
+
   // ---------------- AUTHENTICATION & SUPERADMIN BOOTSTRAP ----------------
   router.get('/auth/bootstrap-status', (_req, res) => {
     const existing = db
@@ -686,18 +738,37 @@ export function createApiRouter() {
     const now = new Date().toISOString();
     try {
       db.prepare(
-        `INSERT INTO users (id, email, password_hash, full_name, role, gdpr_consent_at, created_at)
-         VALUES (?, ?, ?, ?, 'superadmin', ?, ?)`
-      ).run(id, cleanEmail, hashPassword(password), fullName.trim(), now, now);
+        `INSERT INTO users (id, email, password_hash, full_name, role, gdpr_consent_at, terms_accepted_at, privacy_policy_version, gdpr_consent_ip, created_at)
+         VALUES (?, ?, ?, ?, 'superadmin', ?, ?, ?, ?, ?)`
+      ).run(id, cleanEmail, hashPassword(password), fullName.trim(), now, now, CURRENT_PRIVACY_VERSION, req.ip || '', now);
     } catch {
       res.status(409).json({ error: 'Ese correo electrónico ya está en uso.' });
       return;
     }
+    recordGdprConsent({
+      userId: id,
+      email: cleanEmail,
+      consentType: 'privacy_terms',
+      granted: true,
+      policyVersion: CURRENT_PRIVACY_VERSION,
+      ipAddress: req.ip || '',
+      userAgent: req.get('user-agent') || '',
+    });
     logAudit(id, 'claim_superadmin', 'user', id, 'Primer arranque de plataforma');
     const token = signSessionToken({ uid: id, role: 'superadmin', email: cleanEmail });
     res.status(201).json({
       token,
-      user: { id, email: cleanEmail, fullName: fullName.trim(), role: 'superadmin', loyaltyPoints: 0 },
+      user: {
+        id,
+        email: cleanEmail,
+        fullName: fullName.trim(),
+        role: 'superadmin',
+        loyaltyPoints: 0,
+        gdprConsentAt: now,
+        privacyPolicyVersion: CURRENT_PRIVACY_VERSION,
+        currentPrivacyVersion: CURRENT_PRIVACY_VERSION,
+        marketingConsent: false,
+      },
     });
   });
 
@@ -748,20 +819,42 @@ export function createApiRouter() {
       return;
     }
 
-    const { email, password, fullName, phone, role, shopName, city, addressLine, postalCode, specialties, inviteToken } =
-      req.body as {
-        email?: string;
-        password?: string;
-        fullName?: string;
-        phone?: string;
-        role?: string;
-        shopName?: string;
-        city?: string;
-        addressLine?: string;
-        postalCode?: string;
-        specialties?: string[];
-        inviteToken?: string;
-      };
+    const {
+      email,
+      password,
+      fullName,
+      phone,
+      role,
+      shopName,
+      city,
+      addressLine,
+      postalCode,
+      specialties,
+      inviteToken,
+      acceptPrivacy,
+      marketingConsent,
+    } = req.body as {
+      email?: string;
+      password?: string;
+      fullName?: string;
+      phone?: string;
+      role?: string;
+      shopName?: string;
+      city?: string;
+      addressLine?: string;
+      postalCode?: string;
+      specialties?: string[];
+      inviteToken?: string;
+      acceptPrivacy?: boolean;
+      marketingConsent?: boolean;
+    };
+
+    if (acceptPrivacy !== true) {
+      res.status(400).json({
+        error: 'Debes aceptar la Política de Privacidad, los Términos de Uso y el tratamiento de datos (RGPD) para registrarte.',
+      });
+      return;
+    }
 
     const allowedRoles = ['client', 'barbershop_admin', 'independent_pro'];
     let targetRole = allowedRoles.includes(role || '') ? (role as string) : 'client';
@@ -809,11 +902,13 @@ export function createApiRouter() {
     const emailCode = generateSixDigitCode();
     const emailCodeHash = hashEmailOtpCode(pendingId, emailCode);
     const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    const activePrivacyVersion = getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION;
+    const marketingFlag = marketingConsent === true ? 1 : 0;
 
     db.prepare(
       `INSERT INTO pending_registrations (
-        id, email, password_hash, full_name, phone, role, shop_name, city, address_line, postal_code, specialties_json, secret_encrypted, email_code_hash, email_code_attempts, invite_token, expires_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, ?, ?)
+        id, email, password_hash, full_name, phone, role, shop_name, city, address_line, postal_code, specialties_json, secret_encrypted, email_code_hash, email_code_attempts, invite_token, gdpr_accepted, marketing_consent, privacy_version, expires_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, 0, ?, 1, ?, ?, ?, ?)
       ON CONFLICT(email) DO UPDATE SET
         id = excluded.id,
         password_hash = excluded.password_hash,
@@ -829,6 +924,9 @@ export function createApiRouter() {
         email_code_hash = excluded.email_code_hash,
         email_code_attempts = 0,
         invite_token = excluded.invite_token,
+        gdpr_accepted = excluded.gdpr_accepted,
+        marketing_consent = excluded.marketing_consent,
+        privacy_version = excluded.privacy_version,
         expires_at = excluded.expires_at,
         created_at = excluded.created_at`
     ).run(
@@ -845,6 +943,8 @@ export function createApiRouter() {
       JSON.stringify(specialties && specialties.length ? specialties : ['Degradados', 'Barba']),
       emailCodeHash,
       validInviteToken,
+      marketingFlag,
+      activePrivacyVersion,
       expiresAt,
       nowIso
     );
@@ -960,6 +1060,9 @@ export function createApiRouter() {
           email_code_hash: string;
           email_code_attempts: number;
           invite_token?: string;
+          gdpr_accepted?: number;
+          marketing_consent?: number;
+          privacy_version?: string;
           expires_at: string;
         }
       | undefined;
@@ -999,13 +1102,18 @@ export function createApiRouter() {
     const requiresApproval = pending.role === 'barbershop_admin' || pending.role === 'independent_pro';
     const approvalStatus = requiresApproval ? 'pending' : 'approved';
     const isActiveVal = requiresApproval ? 0 : 1;
+    const policyVer = pending.privacy_version || CURRENT_PRIVACY_VERSION;
+    const marketingOptIn = Boolean(pending.marketing_consent);
     let createdShopName = '';
 
     try {
       db.exec('BEGIN IMMEDIATE');
       db.prepare(
-        `INSERT INTO users (id, email, password_hash, full_name, phone, role, is_active, approval_status, default_city, gdpr_consent_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO users (
+           id, email, password_hash, full_name, phone, role, is_active, approval_status, default_city,
+           gdpr_consent_at, terms_accepted_at, privacy_policy_version, marketing_consent, marketing_consent_at, gdpr_consent_ip, created_at
+         )
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       ).run(
         userId,
         pending.email,
@@ -1017,8 +1125,32 @@ export function createApiRouter() {
         approvalStatus,
         pending.city || 'Madrid',
         now,
+        now,
+        policyVer,
+        marketingOptIn ? 1 : 0,
+        marketingOptIn ? now : null,
+        (req.ip || '').slice(0, 64),
         now
       );
+
+      recordGdprConsent({
+        userId,
+        email: pending.email,
+        consentType: 'privacy_terms',
+        granted: true,
+        policyVersion: policyVer,
+        ipAddress: req.ip || '',
+        userAgent: req.get('user-agent') || '',
+      });
+      recordGdprConsent({
+        userId,
+        email: pending.email,
+        consentType: 'marketing',
+        granted: marketingOptIn,
+        policyVersion: policyVer,
+        ipAddress: req.ip || '',
+        userAgent: req.get('user-agent') || '',
+      });
 
       if (pending.role === 'barbershop_admin') {
         const sName = (pending.shop_name || `${pending.full_name} Barbería`).trim();
@@ -1154,6 +1286,10 @@ export function createApiRouter() {
           loyaltyPoints: 0,
           mfaEnabled: false,
           approvalStatus: 'pending',
+          gdprConsentAt: now,
+          privacyPolicyVersion: policyVer,
+          currentPrivacyVersion: getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION,
+          marketingConsent: marketingOptIn,
         },
       });
       return;
@@ -1171,6 +1307,10 @@ export function createApiRouter() {
         loyaltyPoints: 0,
         mfaEnabled: false,
         approvalStatus: 'approved',
+        gdprConsentAt: now,
+        privacyPolicyVersion: policyVer,
+        currentPrivacyVersion: getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION,
+        marketingConsent: marketingOptIn,
       },
     });
   });
@@ -1410,7 +1550,11 @@ export function createApiRouter() {
     }
     const cleanEmail = email.trim().toLowerCase();
     let user = db
-      .prepare(`SELECT id, email, password_hash, full_name, role, is_active, approval_status, loyalty_points, avatar_url FROM users WHERE email = ?`)
+      .prepare(
+        `SELECT id, email, password_hash, full_name, role, is_active, approval_status, loyalty_points, avatar_url,
+                gdpr_consent_at, privacy_policy_version, marketing_consent
+         FROM users WHERE email = ?`
+      )
       .get(cleanEmail) as
       | {
           id: string;
@@ -1422,6 +1566,9 @@ export function createApiRouter() {
           approval_status?: string;
           loyalty_points: number;
           avatar_url: string | null;
+          gdpr_consent_at?: string | null;
+          privacy_policy_version?: string | null;
+          marketing_consent?: number;
         }
       | undefined;
 
@@ -1434,9 +1581,9 @@ export function createApiRouter() {
         const id = `usr_super_${crypto.randomUUID()}`;
         const now = new Date().toISOString();
         db.prepare(
-          `INSERT INTO users (id, email, password_hash, full_name, role, gdpr_consent_at, created_at)
-           VALUES (?, ?, ?, 'Superadministrador', 'superadmin', ?, ?)`
-        ).run(id, cleanEmail, hashPassword(password), now, now);
+          `INSERT INTO users (id, email, password_hash, full_name, role, gdpr_consent_at, terms_accepted_at, privacy_policy_version, created_at)
+           VALUES (?, ?, ?, 'Superadministrador', 'superadmin', ?, ?, ?, ?)`
+        ).run(id, cleanEmail, hashPassword(password), now, now, CURRENT_PRIVACY_VERSION, now);
         logAudit(id, 'bootstrap_superadmin_env', 'user', id, 'Acceso inicial mediante SUPERADMIN_PASSCODE');
         user = {
           id,
@@ -1448,6 +1595,9 @@ export function createApiRouter() {
           approval_status: 'approved',
           loyalty_points: 0,
           avatar_url: null,
+          gdpr_consent_at: now,
+          privacy_policy_version: CURRENT_PRIVACY_VERSION,
+          marketing_consent: 0,
         };
       }
     }
@@ -1495,6 +1645,7 @@ export function createApiRouter() {
 
     const token = signSessionToken({ uid: user.id, role: user.role, email: user.email });
     logAudit(user.id, 'login', 'user', user.id);
+    const currentPrivacyVer = getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION;
     res.json({
       token,
       user: {
@@ -1505,6 +1656,10 @@ export function createApiRouter() {
         loyaltyPoints: user.loyalty_points,
         avatarUrl: user.avatar_url,
         mfaEnabled: false,
+        gdprConsentAt: user.gdpr_consent_at || null,
+        privacyPolicyVersion: user.privacy_policy_version || '',
+        currentPrivacyVersion: currentPrivacyVer,
+        marketingConsent: Boolean(user.marketing_consent),
       },
     });
   });
@@ -1526,7 +1681,11 @@ export function createApiRouter() {
     }
 
     const user = db
-      .prepare(`SELECT id, email, full_name, role, is_active, approval_status, loyalty_points, avatar_url FROM users WHERE id = ?`)
+      .prepare(
+        `SELECT id, email, full_name, role, is_active, approval_status, loyalty_points, avatar_url,
+                gdpr_consent_at, privacy_policy_version, marketing_consent
+         FROM users WHERE id = ?`
+      )
       .get(verified.uid) as
       | {
           id: string;
@@ -1537,6 +1696,9 @@ export function createApiRouter() {
           approval_status?: string;
           loyalty_points: number;
           avatar_url: string | null;
+          gdpr_consent_at?: string | null;
+          privacy_policy_version?: string | null;
+          marketing_consent?: number;
         }
       | undefined;
     if (!user) {
@@ -1600,6 +1762,7 @@ export function createApiRouter() {
 
     const token = signSessionToken({ uid: user.id, role: user.role, email: user.email });
     logAudit(user.id, 'login_mfa', 'user', user.id);
+    const currentPrivacyVer = getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION;
     res.json({
       token,
       user: {
@@ -1610,6 +1773,10 @@ export function createApiRouter() {
         loyaltyPoints: user.loyalty_points,
         avatarUrl: user.avatar_url,
         mfaEnabled: true,
+        gdprConsentAt: user.gdpr_consent_at || null,
+        privacyPolicyVersion: user.privacy_policy_version || '',
+        currentPrivacyVersion: currentPrivacyVer,
+        marketingConsent: Boolean(user.marketing_consent),
       },
     });
   });
@@ -1791,7 +1958,8 @@ export function createApiRouter() {
   router.get('/auth/me', requireAuth, (req: AuthRequest, res) => {
     const user = db
       .prepare(
-        `SELECT id, email, full_name, phone, avatar_url, role, loyalty_points, preferred_cut_notes, default_city
+        `SELECT id, email, full_name, phone, avatar_url, role, loyalty_points, preferred_cut_notes, default_city,
+                gdpr_consent_at, terms_accepted_at, privacy_policy_version, marketing_consent
          FROM users WHERE id = ?`
       )
       .get(req.session!.uid) as Record<string, unknown> | undefined;
@@ -1807,6 +1975,7 @@ export function createApiRouter() {
     const mfaRow = db
       .prepare('SELECT enabled FROM user_mfa WHERE user_id = ?')
       .get(req.session!.uid) as { enabled: number } | undefined;
+    const currentPrivacyVer = getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION;
     res.json({
       user: {
         id: user.id,
@@ -1820,6 +1989,10 @@ export function createApiRouter() {
         defaultCity: user.default_city,
         impersonatedBy: req.session!.impersonatedBy || null,
         mfaEnabled: Boolean(mfaRow?.enabled),
+        gdprConsentAt: (user.gdpr_consent_at as string | null) || null,
+        privacyPolicyVersion: String(user.privacy_policy_version || ''),
+        currentPrivacyVersion: currentPrivacyVer,
+        marketingConsent: Boolean(user.marketing_consent),
       },
       unreadNotifications,
     });
@@ -3054,15 +3227,305 @@ export function createApiRouter() {
     res.json({ ok: true });
   });
 
-  router.get('/client/gdpr-export', requireAuth, (req: AuthRequest, res) => {
-    const uid = req.session!.uid;
+  function buildGdprExportPayload(uid: string) {
+    const cfg = getPlatformConfig();
     const profile = db
-      .prepare('SELECT id, email, full_name, phone, role, loyalty_points, preferred_cut_notes, default_city, created_at FROM users WHERE id = ?')
+      .prepare(
+        `SELECT id, email, full_name, phone, role, loyalty_points, preferred_cut_notes, default_city,
+                gdpr_consent_at, terms_accepted_at, privacy_policy_version, marketing_consent, marketing_consent_at, created_at
+         FROM users WHERE id = ?`
+      )
       .get(uid);
-    const bookings = db.prepare('SELECT * FROM bookings WHERE client_user_id = ?').all(uid);
-    const reviews = db.prepare('SELECT * FROM reviews WHERE client_user_id = ?').all(uid);
-    logAudit(uid, 'gdpr_export', 'user', uid);
-    res.json({ exportedAt: new Date().toISOString(), domain: SERVER_DOMAIN, profile, bookings, reviews });
+    const consentLogs = db
+      .prepare(
+        `SELECT id, consent_type, granted, policy_version, ip_address, created_at
+         FROM gdpr_consent_logs WHERE user_id = ? ORDER BY created_at DESC`
+      )
+      .all(uid);
+    const bookings = db.prepare('SELECT * FROM bookings WHERE client_user_id = ? ORDER BY created_at DESC').all(uid);
+    const reviews = db.prepare('SELECT * FROM reviews WHERE client_user_id = ? ORDER BY created_at DESC').all(uid);
+    const favorites = db.prepare('SELECT target_type, target_id, created_at FROM favorites WHERE client_user_id = ?').all(uid);
+    const waitlist = db.prepare('SELECT * FROM waitlist_entries WHERE client_user_id = ?').all(uid);
+    const notifications = db
+      .prepare('SELECT id, channel, event_type, title, body, is_read, created_at FROM notifications WHERE user_id = ? ORDER BY created_at DESC')
+      .all(uid);
+    const chatMessages = db
+      .prepare('SELECT id, thread_id, body, created_at FROM chat_messages WHERE sender_user_id = ? ORDER BY created_at DESC LIMIT 500')
+      .all(uid);
+    const ownedBarbershops = db.prepare('SELECT * FROM barbershops WHERE owner_user_id = ?').all(uid);
+    const professionalProfile = db.prepare('SELECT * FROM professionals WHERE user_id = ?').get(uid) || null;
+    logAudit(uid, 'gdpr_export', 'user', uid, 'Portabilidad de datos (Art. 15 y 20 RGPD)');
+    return {
+      exportedAt: new Date().toISOString(),
+      domain: cfg.server_domain || SERVER_DOMAIN,
+      dataController: {
+        name: cfg.legal_controller_name || 'MYBARBER',
+        taxId: cfg.legal_tax_id || '',
+        dpoEmail: cfg.legal_dpo_email || `privacidad@${SERVER_DOMAIN}`,
+      },
+      profile,
+      consentLogs,
+      bookings,
+      reviews,
+      favorites,
+      waitlist,
+      notifications,
+      chatMessages,
+      ownedBarbershops,
+      professionalProfile,
+    };
+  }
+
+  router.get('/client/gdpr-export', requireAuth, (req: AuthRequest, res) => {
+    res.json(buildGdprExportPayload(req.session!.uid));
+  });
+
+  router.get('/gdpr/export', requireAuth, (req: AuthRequest, res) => {
+    res.json(buildGdprExportPayload(req.session!.uid));
+  });
+
+  router.get('/gdpr/summary', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const cfg = getPlatformConfig();
+    const user = db
+      .prepare(
+        `SELECT id, email, full_name, role, gdpr_consent_at, terms_accepted_at, privacy_policy_version, marketing_consent, marketing_consent_at, created_at
+         FROM users WHERE id = ?`
+      )
+      .get(uid) as
+      | {
+          id: string;
+          email: string;
+          full_name: string;
+          role: string;
+          gdpr_consent_at: string | null;
+          terms_accepted_at: string | null;
+          privacy_policy_version: string | null;
+          marketing_consent: number;
+          marketing_consent_at: string | null;
+          created_at: string;
+        }
+      | undefined;
+    if (!user) {
+      res.status(404).json({ error: 'Usuario no encontrado.' });
+      return;
+    }
+    const currentVersion = cfg.privacy_policy_version || CURRENT_PRIVACY_VERSION;
+    const consentLogs = db
+      .prepare(
+        `SELECT id, consent_type, granted, policy_version, created_at
+         FROM gdpr_consent_logs
+         WHERE user_id = ?
+         ORDER BY created_at DESC
+         LIMIT 50`
+      )
+      .all(uid);
+
+    res.json({
+      gdprConsentAt: user.gdpr_consent_at || null,
+      termsAcceptedAt: user.terms_accepted_at || user.gdpr_consent_at || null,
+      privacyPolicyVersion: user.privacy_policy_version || '',
+      currentPrivacyVersion: currentVersion,
+      needsPolicyReconsent: !user.gdpr_consent_at || user.privacy_policy_version !== currentVersion,
+      marketingConsent: Boolean(user.marketing_consent),
+      marketingConsentAt: user.marketing_consent_at || null,
+      retentionMonths: Number(cfg.legal_retention_months || 36),
+      dpoEmail: cfg.legal_dpo_email || `privacidad@${SERVER_DOMAIN}`,
+      controllerName: cfg.legal_controller_name || 'MYBARBER',
+      consentLogs,
+    });
+  });
+
+  router.post('/gdpr/accept-policy', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const { acceptPrivacy, marketingConsent } = (req.body || {}) as {
+      acceptPrivacy?: boolean;
+      marketingConsent?: boolean;
+    };
+    if (acceptPrivacy !== true) {
+      res.status(400).json({ error: 'Debes confirmar la aceptación de la Política de Privacidad y Condiciones.' });
+      return;
+    }
+    const user = db.prepare('SELECT id, email, marketing_consent FROM users WHERE id = ?').get(uid) as
+      | { id: string; email: string; marketing_consent: number }
+      | undefined;
+    if (!user) {
+      res.status(404).json({ error: 'Usuario no encontrado.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const activeVersion = getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION;
+    const hasMarketingField = typeof marketingConsent === 'boolean';
+    const nextMarketing = hasMarketingField ? (marketingConsent ? 1 : 0) : user.marketing_consent;
+
+    db.prepare(
+      `UPDATE users
+       SET gdpr_consent_at = ?,
+           terms_accepted_at = ?,
+           privacy_policy_version = ?,
+           marketing_consent = ?,
+           marketing_consent_at = CASE WHEN ? THEN ? ELSE marketing_consent_at END,
+           gdpr_consent_ip = ?
+       WHERE id = ?`
+    ).run(now, now, activeVersion, nextMarketing, hasMarketingField ? 1 : 0, now, (req.ip || '').slice(0, 64), uid);
+
+    recordGdprConsent({
+      userId: uid,
+      email: user.email,
+      consentType: 'privacy_terms',
+      granted: true,
+      policyVersion: activeVersion,
+      ipAddress: req.ip || '',
+      userAgent: req.get('user-agent') || '',
+    });
+    if (hasMarketingField) {
+      recordGdprConsent({
+        userId: uid,
+        email: user.email,
+        consentType: 'marketing',
+        granted: Boolean(marketingConsent),
+        policyVersion: activeVersion,
+        ipAddress: req.ip || '',
+        userAgent: req.get('user-agent') || '',
+      });
+    }
+    logAudit(uid, 'gdpr_policy_accepted', 'user', uid, `Versión ${activeVersion}`);
+    res.json({
+      ok: true,
+      gdprConsentAt: now,
+      privacyPolicyVersion: activeVersion,
+      marketingConsent: Boolean(nextMarketing),
+    });
+  });
+
+  router.patch('/gdpr/consents', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    const { marketingConsent } = (req.body || {}) as { marketingConsent?: boolean };
+    if (typeof marketingConsent !== 'boolean') {
+      res.status(400).json({ error: 'Indica un valor válido para el consentimiento.' });
+      return;
+    }
+    const user = db.prepare('SELECT id, email FROM users WHERE id = ?').get(uid) as
+      | { id: string; email: string }
+      | undefined;
+    if (!user) {
+      res.status(404).json({ error: 'Usuario no encontrado.' });
+      return;
+    }
+    const now = new Date().toISOString();
+    const activeVersion = getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION;
+    db.prepare('UPDATE users SET marketing_consent = ?, marketing_consent_at = ? WHERE id = ?').run(
+      marketingConsent ? 1 : 0,
+      now,
+      uid
+    );
+    recordGdprConsent({
+      userId: uid,
+      email: user.email,
+      consentType: 'marketing',
+      granted: marketingConsent,
+      policyVersion: activeVersion,
+      ipAddress: req.ip || '',
+      userAgent: req.get('user-agent') || '',
+    });
+    logAudit(
+      uid,
+      marketingConsent ? 'gdpr_marketing_granted' : 'gdpr_marketing_withdrawn',
+      'user',
+      uid,
+      'Preferencias RGPD actualizadas por el usuario'
+    );
+    res.json({ ok: true, marketingConsent, marketingConsentAt: now });
+  });
+
+  router.delete('/gdpr/account', requireAuth, (req: AuthRequest, res) => {
+    const uid = req.session!.uid;
+    if (req.session!.impersonatedBy) {
+      res.status(403).json({ error: 'No se puede eliminar una cuenta desde una sesión de soporte delegada.' });
+      return;
+    }
+    const { password, confirmText } = (req.body || {}) as { password?: string; confirmText?: string };
+    if (!password || !password.trim()) {
+      res.status(400).json({ error: 'Introduce tu contraseña actual para confirmar la supresión definitiva de tu cuenta.' });
+      return;
+    }
+    if (confirmText !== undefined && confirmText.trim().toUpperCase() !== 'ELIMINAR') {
+      res.status(400).json({ error: 'Escribe ELIMINAR para confirmar el borrado definitivo de tus datos.' });
+      return;
+    }
+
+    const target = db
+      .prepare('SELECT id, email, password_hash, role FROM users WHERE id = ?')
+      .get(uid) as { id: string; email: string; password_hash: string; role: string } | undefined;
+    if (!target) {
+      res.status(404).json({ error: 'Cuenta no encontrada.' });
+      return;
+    }
+
+    if (target.role === 'superadmin') {
+      const superCount = (db.prepare(`SELECT COUNT(*) as c FROM users WHERE role = 'superadmin' AND is_active = 1`).get() as { c: number }).c;
+      if (superCount <= 1) {
+        res.status(403).json({ error: 'No puedes eliminar la única cuenta Superadministrador activa de la plataforma.' });
+        return;
+      }
+    }
+
+    const envPasscode = process.env.SUPERADMIN_PASSCODE;
+    const matchesEnv = Boolean(target.role === 'superadmin' && envPasscode && timingSafePasscodeMatch(password, envPasscode));
+    if (!matchesEnv && (!target.password_hash || !verifyPassword(password, target.password_hash))) {
+      res.status(401).json({ error: 'Contraseña incorrecta.' });
+      return;
+    }
+
+    const anonHash = crypto.createHash('sha256').update(target.email).digest('hex').slice(0, 12);
+    const anonEmail = `suprimido_${anonHash}@anonimizado.rgpd`;
+    const activeVersion = getPlatformConfig().privacy_policy_version || CURRENT_PRIVACY_VERSION;
+
+    try {
+      db.exec('BEGIN IMMEDIATE');
+      const ownedShops = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').all(target.id) as Array<{ id: string }>;
+      for (const s of ownedShops) {
+        deleteBarbershopCascade(s.id);
+      }
+      const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(target.id) as { id: string } | undefined;
+      if (pro) {
+        deleteProfessionalCascade(pro.id);
+      }
+      db.prepare(`DELETE FROM payments WHERE booking_id IN (SELECT id FROM bookings WHERE client_user_id = ?)`).run(target.id);
+      db.prepare(`DELETE FROM reviews WHERE client_user_id = ? OR booking_id IN (SELECT id FROM bookings WHERE client_user_id = ?)`).run(
+        target.id,
+        target.id
+      );
+      db.prepare(`DELETE FROM waitlist_entries WHERE client_user_id = ?`).run(target.id);
+      db.prepare(`DELETE FROM bookings WHERE client_user_id = ?`).run(target.id);
+      db.prepare(`DELETE FROM favorites WHERE client_user_id = ?`).run(target.id);
+      db.prepare(`DELETE FROM notifications WHERE user_id = ?`).run(target.id);
+      db.prepare(`DELETE FROM email_verification_codes WHERE user_id = ? OR email = ?`).run(target.id, target.email);
+      db.prepare(`DELETE FROM pending_registrations WHERE email = ?`).run(target.email);
+      db.prepare(`UPDATE media_reports SET reporter_user_id = NULL WHERE reporter_user_id = ?`).run(target.id);
+      db.prepare(`UPDATE platform_invitations SET invited_by_user_id = NULL WHERE invited_by_user_id = ?`).run(target.id);
+      db.prepare(`UPDATE platform_invitations SET accepted_user_id = NULL WHERE accepted_user_id = ?`).run(target.id);
+      db.prepare(`UPDATE barbershop_bonuses SET granted_by_user_id = NULL WHERE granted_by_user_id = ?`).run(target.id);
+      db.prepare(
+        `UPDATE gdpr_consent_logs SET user_id = NULL, subject_email = ?, ip_address = '', user_agent = '' WHERE user_id = ? OR subject_email = ?`
+      ).run(anonEmail, target.id, target.email);
+      recordGdprConsent({
+        userId: null,
+        email: anonEmail,
+        consentType: 'privacy_terms',
+        granted: false,
+        policyVersion: activeVersion,
+      });
+      db.prepare(`UPDATE audit_logs SET actor_user_id = NULL WHERE actor_user_id = ?`).run(target.id);
+      db.prepare(`UPDATE audit_logs SET delegated_target_user_id = NULL WHERE delegated_target_user_id = ?`).run(target.id);
+      db.prepare(`DELETE FROM users WHERE id = ?`).run(target.id);
+      logAudit(null, 'gdpr_erasure', 'user', anonHash, 'Supresión de cuenta por el interesado (Art. 17 RGPD)');
+      db.exec('COMMIT');
+      res.json({ ok: true });
+    } catch (err) {
+      db.exec('ROLLBACK');
+      res.status(500).json({ error: `No se pudo completar la supresión de datos: ${(err as Error).message}` });
+    }
   });
 
   // ---------------- PROFESSIONAL & INDEPENDENT PRO PANEL ----------------
@@ -4532,6 +4995,7 @@ export function createApiRouter() {
     const users = db
       .prepare(
         `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.is_active, COALESCE(u.approval_status, 'approved') as approval_status, u.loyalty_points, u.created_at,
+                u.gdpr_consent_at, u.privacy_policy_version, u.marketing_consent,
                 COALESCE(m.enabled, 0) as mfa_enabled
          FROM users u
          LEFT JOIN user_mfa m ON m.user_id = u.id
@@ -4712,6 +5176,23 @@ export function createApiRouter() {
       invite_url: inv.status === 'pending' ? `${inviteBaseUrl}/?invite=${encodeURIComponent(inv.token)}` : null,
     }));
 
+    const gdprConsentLogs = db
+      .prepare(
+        `SELECT id, user_id, subject_email, consent_type, granted, policy_version, created_at
+         FROM gdpr_consent_logs
+         ORDER BY created_at DESC
+         LIMIT 60`
+      )
+      .all();
+    const activePrivacyVer = platformSettings.privacy_policy_version || CURRENT_PRIVACY_VERSION;
+    const gdprStats = {
+      totalUsers: users.length,
+      consentedUsers: users.filter((u: Record<string, unknown>) => Boolean(u.gdpr_consent_at)).length,
+      currentPolicyUsers: users.filter((u: Record<string, unknown>) => u.privacy_policy_version === activePrivacyVer).length,
+      marketingOptInUsers: users.filter((u: Record<string, unknown>) => Number(u.marketing_consent) === 1).length,
+      erasureCount: (db.prepare(`SELECT COUNT(*) as c FROM audit_logs WHERE action = 'gdpr_erasure'`).get() as { c: number }).c,
+    };
+
     res.json({
       serverDomain: platformSettings.server_domain || SERVER_DOMAIN,
       finance,
@@ -4727,6 +5208,8 @@ export function createApiRouter() {
       payments,
       reports,
       auditLogs,
+      gdprConsentLogs,
+      gdprStats,
       invitations,
       smtp,
       emailTemplates,
@@ -5125,9 +5608,18 @@ export function createApiRouter() {
     try {
       db.exec('BEGIN IMMEDIATE');
       db.prepare(
-        `INSERT INTO users (id, email, password_hash, full_name, phone, role, is_active, approval_status, default_city, gdpr_consent_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 1, 'approved', ?, ?, ?)`
-      ).run(userId, cleanEmail, hashPassword(password), cleanName, cleanPhone, accountType, cleanCity, now, now);
+        `INSERT INTO users (id, email, password_hash, full_name, phone, role, is_active, approval_status, default_city, gdpr_consent_at, terms_accepted_at, privacy_policy_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 1, 'approved', ?, ?, ?, ?, ?)`
+      ).run(userId, cleanEmail, hashPassword(password), cleanName, cleanPhone, accountType, cleanCity, now, now, CURRENT_PRIVACY_VERSION, now);
+      recordGdprConsent({
+        userId,
+        email: cleanEmail,
+        consentType: 'privacy_terms',
+        granted: true,
+        policyVersion: CURRENT_PRIVACY_VERSION,
+        ipAddress: req.ip || '',
+        userAgent: req.get('user-agent') || '',
+      });
 
       if (accountType === 'barbershop_admin') {
         createdShopName = shopName!.trim();
@@ -5444,6 +5936,12 @@ export function createApiRouter() {
       defaultCurrency,
       storageDriver,
       reservationHoldMinutes,
+      legalControllerName,
+      legalTaxId,
+      legalAddress,
+      legalDpoEmail,
+      legalRetentionMonths,
+      privacyPolicyVersion,
     } = req.body as {
       serverDomain?: string;
       publicHttpsPort?: number | string;
@@ -5454,6 +5952,12 @@ export function createApiRouter() {
       defaultCurrency?: string;
       storageDriver?: string;
       reservationHoldMinutes?: number;
+      legalControllerName?: string;
+      legalTaxId?: string;
+      legalAddress?: string;
+      legalDpoEmail?: string;
+      legalRetentionMonths?: number | string;
+      privacyPolicyVersion?: string;
     };
 
     const cleanDomain = (serverDomain || SERVER_DOMAIN).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
@@ -5478,6 +5982,29 @@ export function createApiRouter() {
     upsert.run('default_currency', (defaultCurrency || 'EUR').trim().toUpperCase().slice(0, 3) || 'EUR');
     upsert.run('storage_driver', driver);
     upsert.run('reservation_hold_minutes', String(holdMins));
+
+    if (legalControllerName !== undefined) {
+      upsert.run('legal_controller_name', legalControllerName.trim().slice(0, 120) || 'MYBARBER');
+    }
+    if (legalTaxId !== undefined) {
+      upsert.run('legal_tax_id', legalTaxId.trim().slice(0, 40));
+    }
+    if (legalAddress !== undefined) {
+      upsert.run('legal_address', legalAddress.trim().slice(0, 200) || 'España');
+    }
+    if (legalDpoEmail !== undefined) {
+      const cleanDpo = legalDpoEmail.trim().toLowerCase();
+      if (!cleanDpo || EMAIL_REGEX.test(cleanDpo)) {
+        upsert.run('legal_dpo_email', cleanDpo || `privacidad@${cleanDomain || SERVER_DOMAIN}`);
+      }
+    }
+    if (legalRetentionMonths !== undefined) {
+      const ret = Math.min(120, Math.max(1, Math.round(Number(legalRetentionMonths) || 36)));
+      upsert.run('legal_retention_months', String(ret));
+    }
+    if (privacyPolicyVersion !== undefined && privacyPolicyVersion.trim()) {
+      upsert.run('privacy_policy_version', privacyPolicyVersion.trim().slice(0, 40));
+    }
 
     logAudit(req.session!.uid, 'update_platform_settings', 'platform_settings', 'global', null, {
       serverDomain: cleanDomain,

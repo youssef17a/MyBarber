@@ -1,6 +1,8 @@
 export type UserRole = 'superadmin' | 'barbershop_admin' | 'barber' | 'independent_pro' | 'client';
 export type PaymentMethodCode = 'cash' | 'card' | 'bizum';
 
+export type LegalDocType = 'privacy' | 'terms' | 'cookies' | 'legal_notice';
+
 export interface AuthUser {
   id: string;
   email: string;
@@ -14,6 +16,56 @@ export interface AuthUser {
   defaultCity?: string;
   impersonatedBy?: string | null;
   mfaEnabled?: boolean;
+  gdprConsentAt?: string | null;
+  privacyPolicyVersion?: string;
+  currentPrivacyVersion?: string;
+  marketingConsent?: boolean;
+}
+
+export interface LegalInfo {
+  domain: string;
+  appUrl: string;
+  controllerName: string;
+  taxId: string;
+  address: string;
+  dpoEmail: string;
+  retentionMonths: number;
+  privacyVersion: string;
+  termsVersion: string;
+  cookieVersion: string;
+  supervisoryAuthority: string;
+}
+
+export interface GdprConsentLogRow {
+  id: string;
+  user_id?: string | null;
+  subject_email?: string;
+  consent_type: 'privacy_terms' | 'marketing' | 'cookies' | string;
+  granted: number;
+  policy_version: string;
+  created_at: string;
+}
+
+export interface GdprSummary {
+  gdprConsentAt: string | null;
+  termsAcceptedAt: string | null;
+  privacyPolicyVersion: string;
+  currentPrivacyVersion: string;
+  needsPolicyReconsent: boolean;
+  marketingConsent: boolean;
+  marketingConsentAt: string | null;
+  retentionMonths: number;
+  dpoEmail: string;
+  controllerName: string;
+  consentLogs: GdprConsentLogRow[];
+}
+
+export interface GdprStats {
+  totalUsers: number;
+  consentedUsers: number;
+  currentPolicyUsers: number;
+  marketingOptInUsers: number;
+  erasureCount: number;
 }
 
 export interface PaymentRecord {

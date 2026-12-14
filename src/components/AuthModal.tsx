@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { X, ShieldCheck, KeyRound, ArrowLeft, Mail, RefreshCw } from 'lucide-react';
-import { AuthUser } from '../types';
+import { AuthUser, LegalDocType } from '../types';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { BrandIcon } from './BrandIcon';
@@ -10,6 +10,7 @@ interface AuthModalProps {
   inviteToken?: string | null;
   onClearInvite?: () => void;
   onClose: () => void;
+  onOpenLegal?: (doc: LegalDocType) => void;
   onSuccess: (user: AuthUser) => void;
 }
 
@@ -30,7 +31,7 @@ interface PendingApprovalNotice {
   emailError: string | null;
 }
 
-export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSuccess }: AuthModalProps) {
+export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onOpenLegal, onSuccess }: AuthModalProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'register' | 'claim' | 'forgot'>('login');
   const [inviteDetails, setInviteDetails] = useState<InviteDetails | null>(null);
@@ -44,6 +45,8 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
   const [shopName, setShopName] = useState('');
   const [city, setCity] = useState('Madrid');
   const [addressLine, setAddressLine] = useState('');
+  const [acceptPrivacy, setAcceptPrivacy] = useState(false);
+  const [marketingConsent, setMarketingConsent] = useState(false);
 
   // Optional Login MFA state (only if user enabled MFA in dashboard)
   const [mfaTicket, setMfaTicket] = useState<string | null>(null);
@@ -81,6 +84,8 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
       setForgotNewPassword('');
       setForgotConfirmPassword('');
       setForgotSuccessMsg('');
+      setAcceptPrivacy(false);
+      setMarketingConsent(false);
       setError('');
       setMode((prev) => (prev === 'forgot' ? 'login' : prev));
       return;
@@ -129,6 +134,8 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
     setRegEmailCode('');
     setResendOkMsg('');
     setPendingNotice(null);
+    setAcceptPrivacy(false);
+    setMarketingConsent(false);
     if (nextMode !== 'register' && inviteDetails) {
       setInviteDetails(null);
       onClearInvite?.();
@@ -309,6 +316,11 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
           setLoading(false);
           return;
         }
+        if (!acceptPrivacy) {
+          setError(t('auth.acceptPrivacyErr'));
+          setLoading(false);
+          return;
+        }
         const res = await apiFetch<{
           emailVerificationRequired?: boolean;
           regTicket?: string;
@@ -326,6 +338,8 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
             shopName,
             city,
             addressLine,
+            acceptPrivacy,
+            marketingConsent,
             inviteToken: inviteDetails && inviteToken ? inviteToken : undefined,
           }),
         });
@@ -901,6 +915,47 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onSucce
                       className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                     />
                   </div>
+                </div>
+              )}
+
+              {mode === 'register' && (
+                <div className="space-y-2.5 pt-1 border-t border-[#F0EFEA] text-xs text-[#525866]">
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={acceptPrivacy}
+                      onChange={(e) => setAcceptPrivacy(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#121316] shrink-0 cursor-pointer"
+                    />
+                    <span className="leading-snug">
+                      {t('auth.acceptPrivacyPrefix')}{' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenLegal?.('privacy')}
+                        className="underline font-semibold text-[#121316] cursor-pointer"
+                      >
+                        {t('auth.privacyLink')}
+                      </button>{' '}
+                      {t('auth.andThe')}{' '}
+                      <button
+                        type="button"
+                        onClick={() => onOpenLegal?.('terms')}
+                        className="underline font-semibold text-[#121316] cursor-pointer"
+                      >
+                        {t('auth.termsLink')}
+                      </button>
+                      . *
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={marketingConsent}
+                      onChange={(e) => setMarketingConsent(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#121316] shrink-0 cursor-pointer"
+                    />
+                    <span className="leading-snug">{t('auth.marketingConsent')}</span>
+                  </label>
                 </div>
               )}
 

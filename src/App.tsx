@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AuthUser, ChatLaunchTarget } from './types';
+import { AuthUser, ChatLaunchTarget, LegalDocType } from './types';
 import { AppRoute, Navbar } from './components/Navbar';
 import { AuthModal } from './components/AuthModal';
 import { BookingModal, BookingTarget } from './components/BookingModal';
@@ -9,6 +9,8 @@ import { ProDetailView } from './components/ProDetailView';
 import { PortfolioView } from './components/PortfolioView';
 import { ApiDocsView } from './components/ApiDocsView';
 import { WorkspaceDashboard } from './components/WorkspaceDashboard';
+import { LegalModal } from './components/LegalModal';
+import { CookieBanner } from './components/CookieBanner';
 import { apiFetch } from './lib/api';
 import { useI18n } from './lib/i18n';
 
@@ -21,6 +23,8 @@ export default function App() {
   const [pendingChatTarget, setPendingChatTarget] = useState<ChatLaunchTarget | null>(null);
   const [requestedSection, setRequestedSection] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
+  const [cookieSettingsOpen, setCookieSettingsOpen] = useState(false);
   const [inviteToken, setInviteToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const tok = new URLSearchParams(window.location.search).get('invite');
@@ -143,14 +147,29 @@ export default function App() {
       </main>
 
       <footer className="bg-white border-t border-[#E6E5E1] py-8">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#525866]">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-[#525866]">
           <p className="font-display font-semibold text-[#121316]">{t('footer.tagline')}</p>
-          <div className="flex items-center gap-6">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
             <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'all' })} className="hover:text-[#121316] cursor-pointer">
               {t('footer.shops')}
             </button>
             <button type="button" onClick={() => setRoute({ view: 'explore', modality: 'home' })} className="hover:text-[#121316] cursor-pointer">
               {t('footer.home')}
+            </button>
+            <button type="button" onClick={() => setLegalDoc('privacy')} className="hover:text-[#121316] cursor-pointer">
+              {t('footer.privacy')}
+            </button>
+            <button type="button" onClick={() => setLegalDoc('legal_notice')} className="hover:text-[#121316] cursor-pointer">
+              {t('footer.legalNotice')}
+            </button>
+            <button type="button" onClick={() => setLegalDoc('cookies')} className="hover:text-[#121316] cursor-pointer">
+              {t('footer.cookies')}
+            </button>
+            <button type="button" onClick={() => setLegalDoc('terms')} className="hover:text-[#121316] cursor-pointer">
+              {t('footer.terms')}
+            </button>
+            <button type="button" onClick={() => setCookieSettingsOpen(true)} className="hover:text-[#121316] underline cursor-pointer">
+              {t('footer.cookieSettings')}
             </button>
             {user?.role === 'superadmin' && (
               <button type="button" onClick={openSuperadminServerCenter} className="hover:text-[#121316] cursor-pointer">
@@ -167,6 +186,7 @@ export default function App() {
         user={user}
         onClose={() => setBookingTarget(null)}
         onRequireAuth={() => setAuthOpen(true)}
+        onOpenLegal={setLegalDoc}
         onBooked={() => {}}
       />
 
@@ -175,6 +195,7 @@ export default function App() {
         inviteToken={inviteToken}
         onClearInvite={() => setInviteToken(null)}
         onClose={() => setAuthOpen(false)}
+        onOpenLegal={setLegalDoc}
         onSuccess={(u) => {
           setUser(u);
           setInviteToken(null);
@@ -185,6 +206,22 @@ export default function App() {
             setRoute({ view: 'dashboard' });
           }
         }}
+      />
+
+      <LegalModal
+        doc={legalDoc}
+        onChangeDoc={setLegalDoc}
+        onClose={() => setLegalDoc(null)}
+        onOpenCookieSettings={() => {
+          setLegalDoc(null);
+          setCookieSettingsOpen(true);
+        }}
+      />
+
+      <CookieBanner
+        forceOpenSettings={cookieSettingsOpen}
+        onCloseSettings={() => setCookieSettingsOpen(false)}
+        onOpenLegal={setLegalDoc}
       />
     </div>
   );

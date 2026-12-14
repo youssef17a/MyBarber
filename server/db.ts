@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { DATA_DIR, hashPassword } from './config.ts';
+import { CURRENT_PRIVACY_VERSION, DATA_DIR, hashPassword } from './config.ts';
 
 const DB_PATH = path.join(DATA_DIR, 'mybarber.db');
 export const db = new DatabaseSync(DB_PATH);
@@ -27,6 +27,11 @@ export function initDatabase(): void {
       preferred_cut_notes TEXT DEFAULT '',
       default_city TEXT DEFAULT 'Madrid',
       gdpr_consent_at TEXT,
+      terms_accepted_at TEXT,
+      privacy_policy_version TEXT DEFAULT '',
+      marketing_consent INTEGER NOT NULL DEFAULT 0,
+      marketing_consent_at TEXT,
+      gdpr_consent_ip TEXT DEFAULT '',
       created_at TEXT NOT NULL
     );
 
@@ -421,6 +426,9 @@ export function initDatabase(): void {
       email_code_hash TEXT NOT NULL DEFAULT '',
       email_code_attempts INTEGER NOT NULL DEFAULT 0,
       invite_token TEXT DEFAULT '',
+      gdpr_accepted INTEGER NOT NULL DEFAULT 0,
+      marketing_consent INTEGER NOT NULL DEFAULT 0,
+      privacy_version TEXT NOT NULL DEFAULT '2026-12-v1',
       expires_at TEXT NOT NULL,
       created_at TEXT NOT NULL
     );
@@ -474,13 +482,36 @@ export function initDatabase(): void {
       granted_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS gdpr_consent_logs (
+      id TEXT PRIMARY KEY,
+      user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+      subject_email TEXT NOT NULL,
+      consent_type TEXT NOT NULL, -- privacy_terms, marketing, cookies, portfolio_image
+      granted INTEGER NOT NULL, -- 1 granted, 0 withdrawn
+      policy_version TEXT NOT NULL,
+      ip_address TEXT DEFAULT '',
+      user_agent TEXT DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_gdpr_consent_logs_user
+      ON gdpr_consent_logs(user_id, created_at);
   `);
 
   const safeAlterStatements = [
     `ALTER TABLE pending_registrations ADD COLUMN invite_token TEXT DEFAULT ''`,
     `ALTER TABLE pending_registrations ADD COLUMN email_code_hash TEXT NOT NULL DEFAULT ''`,
     `ALTER TABLE pending_registrations ADD COLUMN email_code_attempts INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE pending_registrations ADD COLUMN gdpr_accepted INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE pending_registrations ADD COLUMN marketing_consent INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE pending_registrations ADD COLUMN privacy_version TEXT NOT NULL DEFAULT '2026-12-v1'`,
     `ALTER TABLE users ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'`,
+    `ALTER TABLE users ADD COLUMN terms_accepted_at TEXT`,
+    `ALTER TABLE users ADD COLUMN privacy_policy_version TEXT DEFAULT ''`,
+    `ALTER TABLE users ADD COLUMN marketing_consent INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE users ADD COLUMN marketing_consent_at TEXT`,
+    `ALTER TABLE users ADD COLUMN gdpr_consent_ip TEXT DEFAULT ''`,
     `ALTER TABLE barbershops ADD COLUMN accepted_payment_methods_json TEXT NOT NULL DEFAULT '["cash","card","bizum"]'`,
     `ALTER TABLE barbershops ADD COLUMN approval_status TEXT NOT NULL DEFAULT 'approved'`,
     `ALTER TABLE professionals ADD COLUMN accepted_payment_methods_json TEXT NOT NULL DEFAULT '["cash","card","bizum"]'`,
@@ -538,6 +569,12 @@ export function initDatabase(): void {
   setPlatformDefault.run('storage_driver', process.env.STORAGE_DRIVER || 'local');
   setPlatformDefault.run('reservation_hold_minutes', '15');
   setPlatformDefault.run('map_provider', 'openstreetmap_leaflet');
+  setPlatformDefault.run('legal_controller_name', 'MYBARBER');
+  setPlatformDefault.run('legal_tax_id', '');
+  setPlatformDefault.run('legal_address', 'España');
+  setPlatformDefault.run('legal_dpo_email', 'privacidad@mybarber.es');
+  setPlatformDefault.run('legal_retention_months', '36');
+  setPlatformDefault.run('privacy_policy_version', CURRENT_PRIVACY_VERSION);
 
   db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@mybarber.es', 'MYBARBER', ?)`).run(tplNow);
 

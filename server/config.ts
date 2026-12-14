@@ -10,6 +10,9 @@ export const PUBLIC_BASE_URL = (
   (PUBLIC_HTTPS_PORT !== 443 ? `https://${SERVER_DOMAIN}:${PUBLIC_HTTPS_PORT}` : `https://${SERVER_DOMAIN}`)
 ).replace(/\/+$/, '');
 export const PORT = Number(process.env.PORT || 3000);
+export const CURRENT_PRIVACY_VERSION = '2026-12-v1';
+export const CURRENT_TERMS_VERSION = '2026-12-v1';
+export const CURRENT_COOKIE_VERSION = '2026-12-v1';
 
 export function getLocalDateStr(date: Date = new Date()): string {
   const y = date.getFullYear();

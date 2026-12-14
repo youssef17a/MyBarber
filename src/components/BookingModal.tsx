@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { X, CheckCircle2, MapPin, Clock, AlertCircle, Banknote, CreditCard, Smartphone } from 'lucide-react';
-import { AuthUser, PaymentMethodCode, ServiceItem } from '../types';
+import { X, CheckCircle2, MapPin, Clock, AlertCircle, Banknote, CreditCard, Smartphone, ShieldCheck } from 'lucide-react';
+import { AuthUser, LegalDocType, PaymentMethodCode, ServiceItem } from '../types';
 import { apiFetch, formatEur, toLocalDateStr } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 
@@ -23,6 +23,7 @@ interface BookingModalProps {
   user: AuthUser | null;
   onClose: () => void;
   onRequireAuth: () => void;
+  onOpenLegal?: (doc: LegalDocType) => void;
   onBooked: (code: string) => void;
 }
 
@@ -35,7 +36,7 @@ interface SlotOption {
   isImmediateWindow: boolean;
 }
 
-export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }: BookingModalProps) {
+export function BookingModal({ target, user, onClose, onRequireAuth, onOpenLegal, onBooked }: BookingModalProps) {
   const { t } = useI18n();
   const [modality, setModality] = useState<'shop' | 'home'>('shop');
   const [serviceId, setServiceId] = useState('');
@@ -466,6 +467,21 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onBooked }:
                 <span>{error}</span>
               </div>
             )}
+
+            <div className="p-2.5 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg text-[11px] text-[#525866] flex items-start gap-2">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#9A6B2F] shrink-0 mt-0.5" />
+              <span>
+                {t('book.gdprNotice')}{' '}
+                <button
+                  type="button"
+                  onClick={() => onOpenLegal?.('privacy')}
+                  className="underline font-medium text-[#121316] cursor-pointer"
+                >
+                  {t('book.gdprLink')}
+                </button>
+                .
+              </span>
+            </div>
 
             <div className="pt-3 border-t border-[#E6E5E1] flex items-center justify-between gap-4">
               <div>

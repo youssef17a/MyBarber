@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair, MessageSquare, Navigation } from 'lucide-react';
-import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
+import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair, MessageSquare, MessageCircle, Navigation } from 'lucide-react';
+import { apiFetch, formatEur, formatTelHref, formatWhatsAppUrl, safeImageUrl } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { ChatLaunchTarget, PaymentMethodCode, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
@@ -36,6 +36,7 @@ interface ShopDetailPayload {
     postal_code: string;
     latitude: number;
     longitude: number;
+    phone?: string | null;
     opening_hours_json: string;
   }>;
   seats: Array<{ id: string; branch_id: string; code: string; name: string }>;
@@ -44,6 +45,7 @@ interface ShopDetailPayload {
     id: string;
     slug: string;
     display_name: string;
+    phone?: string | null;
     avatar_url: string | null;
     role_title: string;
     branch_id: string;
@@ -136,19 +138,39 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
               </span>
             </div>
             <p className="text-sm text-[#525866] leading-relaxed">{shop.description}</p>
-            <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866] pt-1">
-              <span className="inline-flex items-center gap-1.5"><Phone className="w-3.5 h-3.5" /> {shop.phone}</span>
+            <div className="flex flex-wrap items-center gap-3 text-xs text-[#525866] pt-1">
+              <span className="inline-flex items-center gap-1.5"><Phone className="w-3.5 h-3.5" /> {activeBranch?.phone || shop.phone}</span>
               <span className="inline-flex items-center gap-1.5"><Mail className="w-3.5 h-3.5" /> {shop.email}</span>
               {shop.instagram && <span>{shop.instagram}</span>}
-              {onStartChat && (
-                <button
-                  type="button"
-                  onClick={() => onStartChat({ barbershopId: shop.id, contextType: 'shop', contextLabel: shop.name })}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#121316] text-[#121316] rounded-lg font-medium hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
-                >
-                  <MessageSquare className="w-3.5 h-3.5" /> {t('shop.chatShop')}
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2 w-full pt-1">
+                {formatWhatsAppUrl(activeBranch?.phone || shop.phone, `Hola ${shop.name}, os escribo desde mybarber.es para consultar una cita.`) && (
+                  <a
+                    href={formatWhatsAppUrl(activeBranch?.phone || shop.phone, `Hola ${shop.name}, os escribo desde mybarber.es para consultar una cita.`)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#15803D] text-white rounded-lg font-medium hover:bg-[#166534] transition-colors"
+                  >
+                    <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                  </a>
+                )}
+                {formatTelHref(activeBranch?.phone || shop.phone) && (
+                  <a
+                    href={formatTelHref(activeBranch?.phone || shop.phone)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#D8D7D2] text-[#121316] rounded-lg font-medium hover:border-[#121316] transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5" /> Llamar al móvil
+                  </a>
+                )}
+                {onStartChat && (
+                  <button
+                    type="button"
+                    onClick={() => onStartChat({ barbershopId: shop.id, contextType: 'shop', contextLabel: shop.name })}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#121316] text-[#121316] rounded-lg font-medium hover:bg-[#121316] hover:text-white transition-colors cursor-pointer"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" /> {t('shop.chatShop')}
+                  </button>
+                )}
+              </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px] text-[#525866]">
               <span className="font-medium text-[#121316]">{t('pay.acceptedMethods')}:</span>
@@ -262,6 +284,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
               lng: Number(br.longitude),
               ratingAvg: shop.rating_avg,
               ratingCount: shop.rating_count,
+              phone: br.phone || shop.phone,
             }))}
             selectedId={activeBranch.id}
             onSelectMarker={(m) => setSelectedBranchId(m.id)}
@@ -315,7 +338,27 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                     <p className="text-xs text-[#525866]">{member.role_title} · {member.rating_avg.toFixed(1)} ★</p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-1.5">
+                  {formatWhatsAppUrl(member.phone || activeBranch?.phone || shop.phone, `Hola ${member.display_name}, te escribo desde mybarber.es para reservar cita contigo.`) && (
+                    <a
+                      href={formatWhatsAppUrl(member.phone || activeBranch?.phone || shop.phone, `Hola ${member.display_name}, te escribo desde mybarber.es para reservar cita contigo.`)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={`WhatsApp a ${member.display_name}`}
+                      className="p-1.5 border border-[#15803D]/35 bg-[#15803D]/10 text-[#15803D] rounded-lg hover:bg-[#15803D] hover:text-white transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  {formatTelHref(member.phone || activeBranch?.phone || shop.phone) && (
+                    <a
+                      href={formatTelHref(member.phone || activeBranch?.phone || shop.phone)}
+                      title={`Llamar a ${member.display_name}`}
+                      className="p-1.5 border border-[#D8D7D2] text-[#121316] rounded-lg hover:border-[#121316]"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                    </a>
+                  )}
                   {onStartChat && (
                     <button
                       type="button"
@@ -336,7 +379,7 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
                   <button
                     type="button"
                     onClick={() => onNavigate({ view: 'pro', slug: member.slug })}
-                    className="text-xs font-medium text-[#525866] hover:text-[#121316] cursor-pointer"
+                    className="text-xs font-medium text-[#525866] hover:text-[#121316] cursor-pointer px-1"
                   >
                     {t('shop.profile')}
                   </button>

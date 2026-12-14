@@ -50,3 +50,34 @@ export function toLocalDateStr(date: Date = new Date()): string {
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
 }
+
+function normalizePhoneDigits(phone?: string | null): { e164: string; waDigits: string } | null {
+  if (!phone || !phone.trim()) return null;
+  const trimmed = phone.trim();
+  const hasPlus = trimmed.startsWith('+');
+  let digits = trimmed.replace(/\D/g, '');
+  if (digits.startsWith('00')) {
+    digits = digits.slice(2);
+  }
+  if (digits.length < 7) return null;
+  // Default Spanish 9-digit mobile/landline numbers (6xx, 7xx, 8xx, 9xx) to +34
+  if (!hasPlus && digits.length === 9 && /^[6789]/.test(digits)) {
+    digits = `34${digits}`;
+  }
+  return {
+    e164: `+${digits}`,
+    waDigits: digits,
+  };
+}
+
+export function formatTelHref(phone?: string | null): string {
+  const norm = normalizePhoneDigits(phone);
+  return norm ? `tel:${norm.e164}` : '';
+}
+
+export function formatWhatsAppUrl(phone?: string | null, message?: string): string {
+  const norm = normalizePhoneDigits(phone);
+  if (!norm) return '';
+  const query = message ? `?text=${encodeURIComponent(message)}` : '';
+  return `https://wa.me/${norm.waDigits}${query}`;
+}

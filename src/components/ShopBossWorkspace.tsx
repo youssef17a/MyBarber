@@ -1960,11 +1960,12 @@ export function ShopBossWorkspace({
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-[#525866] mb-1">Teléfono público</label>
+                <label className="block text-[11px] font-medium text-[#525866] mb-1">Teléfono / WhatsApp público</label>
                 <input
                   type="tel"
                   value={shopPhone}
                   onChange={(e) => setShopPhone(e.target.value)}
+                  placeholder="+34 600 000 000"
                   className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
                 />
               </div>

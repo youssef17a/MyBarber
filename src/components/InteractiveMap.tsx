@@ -6,8 +6,8 @@ import {
   InfoWindow,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { Navigation, Star, MapPin } from 'lucide-react';
-import { formatEur } from '../lib/api';
+import { Navigation, Star, MapPin, MessageCircle, Phone } from 'lucide-react';
+import { formatEur, formatTelHref, formatWhatsAppUrl } from '../lib/api';
 
 export interface MapMarkerItem {
   id: string;
@@ -24,6 +24,7 @@ export interface MapMarkerItem {
   distanceKm?: number | null;
   radiusKm?: number;
   slug?: string;
+  phone?: string | null;
 }
 
 interface InteractiveMapProps {
@@ -299,7 +300,7 @@ export function InteractiveMap({
                 )}
               </div>
 
-              <div className="flex items-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5 pt-1">
                 {onOpenDetail && selectedMarker.slug && (
                   <button
                     type="button"
@@ -317,6 +318,24 @@ export function InteractiveMap({
                 >
                   <Navigation className="w-3 h-3" /> Cómo llegar
                 </a>
+                {formatWhatsAppUrl(selectedMarker.phone, `Hola ${selectedMarker.title}, te contacto desde mybarber.es.`) && (
+                  <a
+                    href={formatWhatsAppUrl(selectedMarker.phone, `Hola ${selectedMarker.title}, te contacto desde mybarber.es.`)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 bg-[#15803D] text-white text-xs font-medium rounded-md hover:bg-[#166534]"
+                  >
+                    <MessageCircle className="w-3 h-3" /> WhatsApp
+                  </a>
+                )}
+                {formatTelHref(selectedMarker.phone) && (
+                  <a
+                    href={formatTelHref(selectedMarker.phone)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-md hover:border-[#121316]"
+                  >
+                    <Phone className="w-3 h-3" /> Llamar
+                  </a>
+                )}
               </div>
             </div>
           </InfoWindow>

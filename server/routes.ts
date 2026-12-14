@@ -2053,7 +2053,7 @@ export function createApiRouter() {
 
     const prosRaw = db
       .prepare(
-        `SELECT p.*, e.barbershop_id, e.branch_id, bs.name as barbershop_name, bs.slug as barbershop_slug
+        `SELECT p.*, u.phone as phone, e.barbershop_id, e.branch_id, bs.name as barbershop_name, bs.slug as barbershop_slug
          FROM professionals p
          JOIN users u ON u.id = p.user_id AND u.is_active = 1 AND COALESCE(u.approval_status, 'approved') = 'approved'
          LEFT JOIN employees e ON e.professional_id = p.id AND e.status = 'active'
@@ -2218,6 +2218,7 @@ export function createApiRouter() {
           name: topShop.name,
           city: topShop.city,
           addressLine: topShop.address_line,
+          phone: String(topShop.phone || ''),
           imageUrl: topShop.cover_url || topShop.logo_url || null,
           ratingAvg: Number(topShop.rating_avg || 0),
           ratingCount: Number(topShop.rating_count || 0),
@@ -2232,6 +2233,7 @@ export function createApiRouter() {
           name: topHomePro.display_name,
           city: String(topHomePro.home_base_city || ''),
           addressLine: `Radio ${topHomePro.max_radius_km} km a domicilio`,
+          phone: String(topHomePro.phone || ''),
           imageUrl: topHomePro.avatar_url || null,
           ratingAvg: Number(topHomePro.rating_avg || 0),
           ratingCount: Number(topHomePro.rating_count || 0),
@@ -2316,7 +2318,7 @@ export function createApiRouter() {
     const services = db.prepare(`SELECT * FROM services WHERE barbershop_id = ? AND is_active = 1`).all(String(shop.id));
     const team = db
       .prepare(
-        `SELECT p.*, e.role_title, e.branch_id
+        `SELECT p.*, u.phone as phone, e.role_title, e.branch_id
          FROM employees e
          JOIN professionals p ON p.id = e.professional_id
          JOIN users u ON u.id = p.user_id AND u.is_active = 1
@@ -2353,7 +2355,7 @@ export function createApiRouter() {
   router.get('/professionals/:slug', (req, res) => {
     const pro = db
       .prepare(
-        `SELECT p.* FROM professionals p
+        `SELECT p.*, u.phone as phone FROM professionals p
          JOIN users u ON u.id = p.user_id AND u.is_active = 1 AND COALESCE(u.approval_status, 'approved') = 'approved'
          WHERE p.slug = ? AND COALESCE(p.approval_status, 'approved') = 'approved'`
       )
@@ -3697,7 +3699,14 @@ export function createApiRouter() {
 
   // ---------------- PROFESSIONAL & INDEPENDENT PRO PANEL ----------------
   router.get('/pro/overview', requireAuth, requireRoles('barber', 'independent_pro', 'superadmin'), (req: AuthRequest, res) => {
-    const pro = db.prepare('SELECT * FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+    const pro = db
+      .prepare(
+        `SELECT p.*, u.phone as phone
+         FROM professionals p
+         JOIN users u ON u.id = p.user_id
+         WHERE p.user_id = ?`
+      )
+      .get(req.session!.uid) as
       | Record<string, unknown>
       | undefined;
     if (!pro) {
@@ -3754,6 +3763,7 @@ export function createApiRouter() {
     }
     const {
       displayName,
+      phone,
       bio,
       yearsExperience,
       specialties,
@@ -3832,6 +3842,9 @@ export function createApiRouter() {
       nextAcceptedMethodsJson,
       pro.id
     );
+    if (typeof phone === 'string' && phone.trim()) {
+      db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(phone.trim(), req.session!.uid);
+    }
     res.json({ ok: true, homeBaseLat: nextLat, homeBaseLng: nextLng });
   });
 

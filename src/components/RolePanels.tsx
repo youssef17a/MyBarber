@@ -890,6 +890,7 @@ export function ProWorkspacePanels({
 
   // Profile & Home coverage state
   const [displayName, setDisplayName] = useState(String(proData.pro.display_name || ''));
+  const [proPhone, setProPhone] = useState(String(proData.pro.phone || ''));
   const [yearsExp, setYearsExp] = useState(String(proData.pro.years_experience || 3));
   const [bio, setBio] = useState(String(proData.pro.bio || ''));
   const [specialtiesStr, setSpecialtiesStr] = useState(() => {
@@ -1425,6 +1426,7 @@ export function ProWorkspacePanels({
           method: 'PATCH',
           body: JSON.stringify({
             displayName,
+            phone: proPhone,
             yearsExperience: Number(yearsExp || 3),
             specialties: specialtiesStr,
             bio,
@@ -1509,10 +1511,14 @@ export function ProWorkspacePanels({
             </label>
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-3">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label className="block text-[#525866] mb-1">Nombre profesional</label>
               <input type="text" required value={displayName} onChange={(e) => setDisplayName(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-[#525866] mb-1">Teléfono / WhatsApp</label>
+              <input type="tel" value={proPhone} onChange={(e) => setProPhone(e.target.value)} placeholder="+34 600 000 000" className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
             </div>
             <div>
               <label className="block text-[#525866] mb-1">Años de experiencia</label>

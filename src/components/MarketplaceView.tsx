@@ -12,6 +12,8 @@ import {
   Home,
   Store,
   X,
+  MessageCircle,
+  Phone,
 } from 'lucide-react';
 import {
   AuthUser,
@@ -20,7 +22,7 @@ import {
   ProfessionalCard,
   PromotionItem,
 } from '../types';
-import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
+import { apiFetch, formatEur, formatTelHref, formatWhatsAppUrl, safeImageUrl } from '../lib/api';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 import { InteractiveMap, MapMarkerItem } from './InteractiveMap';
@@ -196,6 +198,7 @@ export function MarketplaceView({
           priceCents: shop.min_price_cents,
           distanceKm: shop.distance_km,
           slug: shop.slug,
+          phone: shop.phone,
         });
       }
     }
@@ -216,6 +219,7 @@ export function MarketplaceView({
           distanceKm: pro.distance_km,
           radiusKm: pro.max_radius_km,
           slug: pro.slug,
+          phone: pro.phone,
         });
       }
     }
@@ -362,20 +366,42 @@ export function MarketplaceView({
                         {t('mkt.from')} {formatEur(featuredHero.minPriceCents)} · Pago presencial en persona
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onNavigate(
-                          featuredHero.type === 'pro'
-                            ? { view: 'pro', slug: featuredHero.slug }
-                            : { view: 'shop', slug: featuredHero.slug }
-                        )
-                      }
-                      className="px-4 py-2.5 bg-white text-[#121316] text-xs font-semibold rounded-lg hover:bg-[#F3F2EF] whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5"
-                    >
-                      {featuredHero.type === 'pro' ? 'Ver profesional' : t('mkt.viewShop')}
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {formatWhatsAppUrl(featuredHero.phone, `Hola ${featuredHero.name}, te escribo desde mybarber.es para consultar una cita.`) && (
+                        <a
+                          href={formatWhatsAppUrl(featuredHero.phone, `Hola ${featuredHero.name}, te escribo desde mybarber.es para consultar una cita.`)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title="Contactar por WhatsApp"
+                          className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-[#15803D] text-white text-xs font-semibold rounded-lg hover:bg-[#166534] whitespace-nowrap"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                        </a>
+                      )}
+                      {formatTelHref(featuredHero.phone) && (
+                        <a
+                          href={formatTelHref(featuredHero.phone)}
+                          title="Llamar al móvil"
+                          className="inline-flex items-center gap-1.5 px-3 py-2.5 bg-black/55 text-white border border-white/25 text-xs font-semibold rounded-lg hover:bg-black/75 whitespace-nowrap"
+                        >
+                          <Phone className="w-3.5 h-3.5" /> Llamar
+                        </a>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onNavigate(
+                            featuredHero.type === 'pro'
+                              ? { view: 'pro', slug: featuredHero.slug }
+                              : { view: 'shop', slug: featuredHero.slug }
+                          )
+                        }
+                        className="px-4 py-2.5 bg-white text-[#121316] text-xs font-semibold rounded-lg hover:bg-[#F3F2EF] whitespace-nowrap cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        {featuredHero.type === 'pro' ? 'Ver profesional' : t('mkt.viewShop')}
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -679,7 +705,7 @@ export function MarketplaceView({
                         )}
                       </div>
 
-                      <div className="pt-3 border-t border-[#F0EFEA] flex items-center justify-between gap-3">
+                      <div className="pt-3 border-t border-[#F0EFEA] flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
                           onClick={() => onNavigate({ view: 'shop', slug: shop.slug })}
@@ -687,15 +713,37 @@ export function MarketplaceView({
                         >
                           {t('mkt.viewServicesTeam')} <ArrowRight className="w-3.5 h-3.5" />
                         </button>
-                        {shop.services.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => onNavigate({ view: 'shop', slug: shop.slug })}
-                            className="px-3.5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
-                          >
-                            {t('mkt.bookAppt')}
-                          </button>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {formatWhatsAppUrl(shop.phone, `Hola ${shop.name}, os contacto desde mybarber.es para consultar cita.`) && (
+                            <a
+                              href={formatWhatsAppUrl(shop.phone, `Hola ${shop.name}, os contacto desde mybarber.es para consultar cita.`)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={`WhatsApp a ${shop.name}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#15803D]/35 bg-[#15803D]/10 text-[#15803D] hover:bg-[#15803D] hover:text-white text-xs font-medium rounded-lg transition-colors"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                            </a>
+                          )}
+                          {formatTelHref(shop.phone) && (
+                            <a
+                              href={formatTelHref(shop.phone)}
+                              title={`Llamar a ${shop.name}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#D8D7D2] text-[#121316] hover:border-[#121316] text-xs font-medium rounded-lg"
+                            >
+                              <Phone className="w-3.5 h-3.5" /> Llamar
+                            </a>
+                          )}
+                          {shop.services.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate({ view: 'shop', slug: shop.slug })}
+                              className="px-3.5 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
+                            >
+                              {t('mkt.bookAppt')}
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </article>
@@ -778,34 +826,58 @@ export function MarketplaceView({
                       </div>
                     </div>
 
-                    <div className="pt-3 border-t border-[#F0EFEA] flex items-center justify-between gap-2">
-                      <button
-                        type="button"
-                        onClick={() => onNavigate({ view: 'pro', slug: pro.slug })}
-                        className="text-xs font-medium text-[#121316] hover:text-[#9A6B2F] cursor-pointer"
-                      >
-                        {t('mkt.viewPortfolio')}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onBook({
-                            barbershopId: pro.barbershop_id,
-                            barbershopName: pro.barbershop_name,
-                            branchId: pro.branch_id || null,
-                            branchName: null,
-                            professionalId: pro.id,
-                            professionalName: pro.display_name,
-                            supportsShop: pro.work_mode !== 'home',
-                            supportsHome: Boolean(pro.home_service_enabled),
-                            acceptedPaymentMethods: pro.accepted_payment_methods,
-                            services: pro.services,
-                          })
-                        }
-                        className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
-                      >
-                        {t('mkt.book')}
-                      </button>
+                    <div className="pt-3 border-t border-[#F0EFEA] space-y-2.5">
+                      {(formatWhatsAppUrl(pro.phone) || formatTelHref(pro.phone)) && (
+                        <div className="flex items-center gap-1.5">
+                          {formatWhatsAppUrl(pro.phone, `Hola ${pro.display_name}, te contacto desde mybarber.es para consultar disponibilidad a domicilio.`) && (
+                            <a
+                              href={formatWhatsAppUrl(pro.phone, `Hola ${pro.display_name}, te contacto desde mybarber.es para consultar disponibilidad a domicilio.`)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex-1 inline-flex items-center justify-center gap-1 px-2.5 py-1.5 border border-[#15803D]/35 bg-[#15803D]/10 text-[#15803D] hover:bg-[#15803D] hover:text-white text-xs font-medium rounded-lg transition-colors"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                            </a>
+                          )}
+                          {formatTelHref(pro.phone) && (
+                            <a
+                              href={formatTelHref(pro.phone)}
+                              className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 border border-[#D8D7D2] text-[#121316] hover:border-[#121316] text-xs font-medium rounded-lg"
+                            >
+                              <Phone className="w-3.5 h-3.5" /> Llamar
+                            </a>
+                          )}
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onNavigate({ view: 'pro', slug: pro.slug })}
+                          className="text-xs font-medium text-[#121316] hover:text-[#9A6B2F] cursor-pointer"
+                        >
+                          {t('mkt.viewPortfolio')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onBook({
+                              barbershopId: pro.barbershop_id,
+                              barbershopName: pro.barbershop_name,
+                              branchId: pro.branch_id || null,
+                              branchName: null,
+                              professionalId: pro.id,
+                              professionalName: pro.display_name,
+                              supportsShop: pro.work_mode !== 'home',
+                              supportsHome: Boolean(pro.home_service_enabled),
+                              acceptedPaymentMethods: pro.accepted_payment_methods,
+                              services: pro.services,
+                            })
+                          }
+                          className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
+                        >
+                          {t('mkt.book')}
+                        </button>
+                      </div>
                     </div>
                   </article>
                 ))}

@@ -135,6 +135,7 @@ export interface FeaturedHeroItem {
   name: string;
   city: string;
   addressLine: string;
+  phone?: string | null;
   imageUrl: string | null;
   ratingAvg: number;
   ratingCount: number;
@@ -147,6 +148,7 @@ export interface ProfessionalCard {
   user_id: string;
   slug: string;
   display_name: string;
+  phone?: string | null;
   avatar_url: string | null;
   bio: string;
   years_experience: number;

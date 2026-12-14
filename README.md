@@ -1,20 +1,20 @@
 # MYBARBER — Plataforma SaaS y Marketplace de Barberías
 
-**Dominio del servidor configurado:** `amrani09.ddns.net` (`https://amrani09.ddns.net`)
+**Dominio del servidor configurado:** `mybarber.es` (`https://mybarber.es`)
 
 ## Arquitectura
 - **Web Pública, Portal Cliente y Paneles Multi-Rol:** React + TypeScript + Tailwind CSS
 - **Backend y API Centralizada REST:** Express + TypeScript (`/api/v1/*`) + OpenAPI/Swagger (`/api-docs`)
 - **Base de Datos:** SQLite nativo en runtime de desarrollo/preview (`data/mybarber.db`) y esquema completo PostgreSQL normalizado multi-tenant (`database/postgres_schema.sql`) para producción Ubuntu
-- **Despliegue Ubuntu Server LTS:** `install.sh` + scripts operativos en `deploy/` + configuración Nginx para `amrani09.ddns.net`
-- **Apps Móviles (Android / iOS):** Proyecto Flutter (`mobile/flutter_app/`) conectado a `https://amrani09.ddns.net/api/v1`
+- **Despliegue Ubuntu Server LTS:** `install.sh` + scripts operativos en `deploy/` + configuración Nginx para `mybarber.es`
+- **Apps Móviles (Android / iOS):** Proyecto Flutter (`mobile/flutter_app/`) conectado a `https://mybarber.es/api/v1`
 
 ## Instalación desde cero en Ubuntu Server LTS
-1. Apuntar el registro DNS de `amrani09.ddns.net` a la IP pública del servidor Ubuntu.
+1. Apuntar el registro DNS de `mybarber.es` a la IP pública del servidor Ubuntu.
 2. Clonar el proyecto y ejecutar:
    ```bash
    chmod +x install.sh
-   sudo ./install.sh --domain amrani09.ddns.net --email tu-correo@ejemplo.com
+   sudo ./install.sh --domain mybarber.es --email tu-correo@ejemplo.com
    ```
 3. Para validar requisitos sin instalar: `sudo ./install.sh --check`
 4. Para simular sin aplicar cambios: `sudo ./install.sh --dry-run`

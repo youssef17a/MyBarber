@@ -1198,7 +1198,7 @@ export function WorkspaceDashboard({
                 <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Dominio o IP LAN (SERVER_DOMAIN)</label>
-                    <input type="text" value={cfgDomain} onChange={(e) => setCfgDomain(e.target.value)} placeholder="amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="text" value={cfgDomain} onChange={(e) => setCfgDomain(e.target.value)} placeholder="mybarber.es" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Puerto HTTPS LAN (PUBLIC_HTTPS_PORT)</label>
@@ -1206,15 +1206,15 @@ export function WorkspaceDashboard({
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">URL pública (APP_URL)</label>
-                    <input type="url" value={cfgAppUrl} onChange={(e) => setCfgAppUrl(e.target.value)} placeholder="https://amrani09.ddns.net:5687" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="url" value={cfgAppUrl} onChange={(e) => setCfgAppUrl(e.target.value)} placeholder="https://mybarber.es:5687" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Dominio admin (ADMIN_DOMAIN)</label>
-                    <input type="text" value={cfgAdminDomain} onChange={(e) => setCfgAdminDomain(e.target.value)} placeholder="admin.amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="text" value={cfgAdminDomain} onChange={(e) => setCfgAdminDomain(e.target.value)} placeholder="admin.mybarber.es" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Email administrador (ADMIN_EMAIL)</label>
-                    <input type="email" value={cfgAdminEmail} onChange={(e) => setCfgAdminEmail(e.target.value)} placeholder="admin@amrani09.ddns.net" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="email" value={cfgAdminEmail} onChange={(e) => setCfgAdminEmail(e.target.value)} placeholder="admin@mybarber.es" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Zona horaria (TZ)</label>

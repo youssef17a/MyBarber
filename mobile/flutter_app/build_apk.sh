@@ -3,7 +3,7 @@ set -Eeuo pipefail
 
 cd "$(dirname "$0")"
 
-SERVER_HOST="${SERVER_DOMAIN:-amrani09.ddns.net}"
+SERVER_HOST="${SERVER_DOMAIN:-mybarber.es}"
 PORT="${HTTPS_PORT:-5687}"
 API_URL="${API_BASE_URL:-https://${SERVER_HOST}:${PORT}/api/v1}"
 
@@ -15,7 +15,7 @@ fi
 
 if [[ ! -d android ]]; then
   echo "Generando proyecto Android nativo..."
-  flutter create --platforms=android --org net.ddns.amrani09 --project-name mybarber_mobile .
+  flutter create --platforms=android --org es.mybarber --project-name mybarber_mobile .
 fi
 
 echo "Instalando paquetes Dart..."

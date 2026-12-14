@@ -3,7 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import Stripe from 'stripe';
 
-export const SERVER_DOMAIN = process.env.SERVER_DOMAIN || 'amrani09.ddns.net';
+export const SERVER_DOMAIN = process.env.SERVER_DOMAIN || 'mybarber.es';
 export const PUBLIC_HTTPS_PORT = Number(process.env.PUBLIC_HTTPS_PORT || 5687);
 export const PUBLIC_BASE_URL = (
   process.env.APP_URL ||

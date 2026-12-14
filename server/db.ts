@@ -334,7 +334,7 @@ export function initDatabase(): void {
       username TEXT DEFAULT '',
       encrypted_password TEXT DEFAULT '',
       encryption TEXT DEFAULT 'tls',
-      from_address TEXT DEFAULT 'no-reply@amrani09.ddns.net',
+      from_address TEXT DEFAULT 'no-reply@mybarber.es',
       from_name TEXT DEFAULT 'MYBARBER',
       updated_at TEXT
     );
@@ -503,35 +503,35 @@ export function initDatabase(): void {
     'booking_confirmed',
     'Reserva confirmada',
     'Tu reserva {{booking_code}} en MYBARBER ha sido confirmada',
-    'Hola {{client_name}},\n\nTu cita ({{booking_code}}) para {{service_name}} el {{date_time}} está confirmada.\nConsulta o gestiona tus citas en https://amrani09.ddns.net\n\nEquipo MYBARBER',
+    'Hola {{client_name}},\n\nTu cita ({{booking_code}}) para {{service_name}} el {{date_time}} está confirmada.\nConsulta o gestiona tus citas en https://mybarber.es\n\nEquipo MYBARBER',
     tplNow
   );
   insertTpl.run(
     'booking_canceled',
     'Reserva cancelada',
     'Cancelación de reserva {{booking_code}} — MYBARBER',
-    'Hola {{client_name}},\n\nTu reserva {{booking_code}} ha sido cancelada y el horario ha quedado libre.\nPuedes volver a reservar cuando lo necesites en https://amrani09.ddns.net',
+    'Hola {{client_name}},\n\nTu reserva {{booking_code}} ha sido cancelada y el horario ha quedado libre.\nPuedes volver a reservar cuando lo necesites en https://mybarber.es',
     tplNow
   );
   insertTpl.run(
     'welcome',
     'Bienvenida a MYBARBER',
-    'Bienvenido a MYBARBER (amrani09.ddns.net)',
-    'Hola {{client_name}},\n\nTu cuenta en MYBARBER ya está activa. Explora barberías, profesionales a domicilio y portfolios en https://amrani09.ddns.net',
+    'Bienvenido a MYBARBER (mybarber.es)',
+    'Hola {{client_name}},\n\nTu cuenta en MYBARBER ya está activa. Explora barberías, profesionales a domicilio y portfolios en https://mybarber.es',
     tplNow
   );
   insertTpl.run(
     'booking_reminder',
     'Recordatorio de cita',
     'Recordatorio: tienes una cita próxima ({{booking_code}})',
-    'Hola {{client_name}},\n\nTe recordamos tu cita {{booking_code}} el {{date_time}}.\nGestiona tu reserva desde https://amrani09.ddns.net',
+    'Hola {{client_name}},\n\nTe recordamos tu cita {{booking_code}} el {{date_time}}.\nGestiona tu reserva desde https://mybarber.es',
     tplNow
   );
 
   const setPlatformDefault = db.prepare('INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)');
-  setPlatformDefault.run('server_domain', process.env.SERVER_DOMAIN || 'amrani09.ddns.net');
-  setPlatformDefault.run('app_url', process.env.APP_URL || 'https://amrani09.ddns.net');
-  setPlatformDefault.run('admin_domain', process.env.ADMIN_DOMAIN || 'admin.amrani09.ddns.net');
+  setPlatformDefault.run('server_domain', process.env.SERVER_DOMAIN || 'mybarber.es');
+  setPlatformDefault.run('app_url', process.env.APP_URL || 'https://mybarber.es');
+  setPlatformDefault.run('admin_domain', process.env.ADMIN_DOMAIN || 'admin.mybarber.es');
   setPlatformDefault.run('admin_email', process.env.ADMIN_EMAIL || '');
   setPlatformDefault.run('default_currency', 'EUR');
   setPlatformDefault.run('default_timezone', process.env.TZ || 'Europe/Madrid');
@@ -539,7 +539,12 @@ export function initDatabase(): void {
   setPlatformDefault.run('reservation_hold_minutes', '15');
   setPlatformDefault.run('map_provider', 'openstreetmap_leaflet');
 
-  db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@amrani09.ddns.net', 'MYBARBER', ?)`).run(tplNow);
+  db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@mybarber.es', 'MYBARBER', ?)`).run(tplNow);
+
+  // Migrar dominio anterior amrani09.ddns.net -> mybarber.es en bases existentes
+  db.prepare(`UPDATE platform_settings SET value = REPLACE(value, 'amrani09.ddns.net', 'mybarber.es') WHERE value LIKE '%amrani09.ddns.net%'`).run();
+  db.prepare(`UPDATE smtp_settings SET from_address = REPLACE(from_address, 'amrani09.ddns.net', 'mybarber.es') WHERE from_address LIKE '%amrani09.ddns.net%'`).run();
+  db.prepare(`UPDATE email_templates SET subject = REPLACE(subject, 'amrani09.ddns.net', 'mybarber.es'), body = REPLACE(body, 'amrani09.ddns.net', 'mybarber.es') WHERE subject LIKE '%amrani09.ddns.net%' OR body LIKE '%amrani09.ddns.net%'`).run();
 
   seedInitialData();
 }
@@ -550,14 +555,14 @@ function seedInitialData(): void {
 
   const now = new Date().toISOString();
 
-  // Platform settings for amrani09.ddns.net
+  // Platform settings for mybarber.es
   const setSetting = db.prepare('INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)');
-  setSetting.run('server_domain', 'amrani09.ddns.net');
+  setSetting.run('server_domain', 'mybarber.es');
   setSetting.run('default_currency', 'EUR');
   setSetting.run('default_timezone', 'Europe/Madrid');
   setSetting.run('map_provider', 'openstreetmap_leaflet');
 
-  db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@amrani09.ddns.net', 'MYBARBER', ?)`).run(now);
+  db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@mybarber.es', 'MYBARBER', ?)`).run(now);
 
   // Plans
   const insertPlan = db.prepare(`

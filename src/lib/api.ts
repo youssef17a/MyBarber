@@ -1,4 +1,4 @@
-export const SERVER_DOMAIN = 'amrani09.ddns.net';
+export const SERVER_DOMAIN = 'mybarber.es';
 export const API_BASE = '/api/v1';
 
 let inMemoryToken: string | null = null;

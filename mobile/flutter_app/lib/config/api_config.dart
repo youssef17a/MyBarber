@@ -1,7 +1,7 @@
 class ApiConfig {
   static const String serverDomain = String.fromEnvironment(
     'SERVER_DOMAIN',
-    defaultValue: 'amrani09.ddns.net',
+    defaultValue: 'mybarber.es',
   );
 
   static const String httpsPort = String.fromEnvironment(
@@ -11,6 +11,6 @@ class ApiConfig {
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://amrani09.ddns.net:5687/api/v1',
+    defaultValue: 'https://mybarber.es:5687/api/v1',
   );
 }

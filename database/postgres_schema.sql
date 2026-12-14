@@ -1,5 +1,5 @@
 -- MYBARBER — Esquema PostgreSQL Normalizado Multi-Tenant (Producción)
--- Dominio de referencia: amrani09.ddns.net
+-- Dominio de referencia: mybarber.es
 
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 CREATE EXTENSION IF NOT EXISTS "btree_gist";

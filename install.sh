@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # MYBARBER — Instalador Automático para Ubuntu Server LTS (22.04 / 24.04)
-# Dominio por defecto: amrani09.ddns.net
+# Dominio por defecto: mybarber.es
 # Registro seguro (sin secretos): /var/log/mybarber-install.log
 # ==============================================================================
 set -Eeuo pipefail
 
 LOG_FILE="/var/log/mybarber-install.log"
-DOMAIN="amrani09.ddns.net"
-ADMIN_DOMAIN="admin.amrani09.ddns.net"
+DOMAIN="mybarber.es"
+ADMIN_DOMAIN="admin.mybarber.es"
 HTTPS_PORT="5687"
 ADMIN_EMAIL=""
 APP_NAME="MYBARBER"
@@ -44,8 +44,8 @@ Opciones:
   --check                Verifica compatibilidad del sistema sin instalar nada
   --dry-run              Simula la instalación paso a paso sin aplicar cambios
   --non-interactive      Ejecuta sin preguntas interactivas usando defaults o flags
-  --domain <dominio>     Dominio o IP LAN principal (por defecto: amrani09.ddns.net)
-  --admin-domain <dom>   Dominio del panel admin (por defecto: admin.amrani09.ddns.net)
+  --domain <dominio>     Dominio o IP LAN principal (por defecto: mybarber.es)
+  --admin-domain <dom>   Dominio del panel admin (por defecto: admin.mybarber.es)
   --https-port <puerto>  Puerto HTTPS Nginx LAN/WAN (por defecto: 5687)
   --email <correo>       Correo del superadministrador y Certbot
   --timezone <zona>      Zona horaria IANA (por defecto: Europe/Madrid)
@@ -268,8 +268,8 @@ fi
 
 log_msg INFO "Configurando Nginx para $DOMAIN (HTTPS puerto $HTTPS_PORT)..."
 if ! $DRY_RUN; then
-  sed -e "s/amrani09.ddns.net/$DOMAIN/g" -e "s/5687/$HTTPS_PORT/g" \
-    "$INSTALL_DIR/deploy/nginx-amrani09.ddns.net.conf" > /etc/nginx/sites-available/mybarber.conf
+  sed -e "s/mybarber.es/$DOMAIN/g" -e "s/5687/$HTTPS_PORT/g" \
+    "$INSTALL_DIR/deploy/nginx-mybarber.es.conf" > /etc/nginx/sites-available/mybarber.conf
 
   # Si aún no existe certificado Let's Encrypt, generar certificado autofirmado SAN para LAN/HTTPS inmediato
   CERT_FULL="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"

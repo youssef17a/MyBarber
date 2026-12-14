@@ -10,6 +10,7 @@ import {
   List,
   MapPin,
   MessageSquare,
+  Navigation,
   Plus,
   Scissors,
   Search,
@@ -19,6 +20,7 @@ import {
   UserPlus,
   Users,
 } from 'lucide-react';
+import { InteractiveMap } from './InteractiveMap';
 import {
   BarbershopBonus,
   BookingRow,
@@ -73,6 +75,8 @@ export interface ShopBranchRow {
   city: string;
   postal_code: string;
   phone: string;
+  latitude?: number;
+  longitude?: number;
   is_primary: number;
   opening_hours_json: string;
 }
@@ -261,6 +265,8 @@ export function ShopBossWorkspace({
   const [branchCity, setBranchCity] = useState('Madrid');
   const [branchPostal, setBranchPostal] = useState('28001');
   const [branchPhone, setBranchPhone] = useState('');
+  const [branchLat, setBranchLat] = useState<number | null>(null);
+  const [branchLng, setBranchLng] = useState<number | null>(null);
 
   const [editingBranchId, setEditingBranchId] = useState<string | null>(null);
   const [ebName, setEbName] = useState('');
@@ -268,7 +274,10 @@ export function ShopBossWorkspace({
   const [ebCity, setEbCity] = useState('');
   const [ebPostal, setEbPostal] = useState('');
   const [ebPhone, setEbPhone] = useState('');
+  const [ebLat, setEbLat] = useState<number | null>(null);
+  const [ebLng, setEbLng] = useState<number | null>(null);
   const [ebHours, setEbHours] = useState<Record<string, string>>({});
+  const [locatingBranch, setLocatingBranch] = useState(false);
 
   const [seatBranchId, setSeatBranchId] = useState('');
   const [seatProId, setSeatProId] = useState('');
@@ -600,6 +609,76 @@ export function ShopBossWorkspace({
     }
   };
 
+  const locateBranchCoords = async (mode: 'new' | 'edit') => {
+    const addressLine = mode === 'new' ? branchAddr : ebAddr;
+    const city = mode === 'new' ? branchCity : ebCity;
+    const postalCode = mode === 'new' ? branchPostal : ebPostal;
+    if (!addressLine.trim() && !city.trim()) {
+      setErrorMsg('Introduce al menos la dirección o ciudad para ubicar el local.');
+      return;
+    }
+    setLocatingBranch(true);
+    try {
+      const geo = await apiFetch<{
+        lat: number;
+        lng: number;
+        formattedAddress?: string;
+        source?: string;
+        quotaExceeded?: boolean;
+      }>('/geocode', {
+        method: 'POST',
+        body: JSON.stringify({ addressLine, city, postalCode }),
+      });
+      if (geo.quotaExceeded) {
+        window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+      }
+      if (mode === 'new') {
+        setBranchLat(geo.lat);
+        setBranchLng(geo.lng);
+      } else {
+        setEbLat(geo.lat);
+        setEbLng(geo.lng);
+      }
+      notifyOk(
+        geo.formattedAddress
+          ? `Pin ubicado: ${geo.formattedAddress}. Puedes ajustarlo haciendo clic en el mapa.`
+          : 'Pin ubicado en el mapa. Haz clic sobre el mapa si quieres afinar la posición.'
+      );
+    } catch (err) {
+      setErrorMsg((err as Error).message);
+    } finally {
+      setLocatingBranch(false);
+    }
+  };
+
+  const useGpsForBranch = (mode: 'new' | 'edit') => {
+    if (!navigator.geolocation) {
+      setErrorMsg('Tu navegador no admite geolocalización GPS.');
+      return;
+    }
+    setLocatingBranch(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        if (mode === 'new') {
+          setBranchLat(lat);
+          setBranchLng(lng);
+        } else {
+          setEbLat(lat);
+          setEbLng(lng);
+        }
+        setLocatingBranch(false);
+        notifyOk('Coordenadas GPS capturadas. Ajusta el pin en el mapa si lo necesitas.');
+      },
+      () => {
+        setLocatingBranch(false);
+        setErrorMsg('No se pudo obtener tu ubicación GPS. Revisa los permisos del navegador.');
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
   const createBranch = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -611,11 +690,14 @@ export function ShopBossWorkspace({
           city: branchCity,
           postalCode: branchPostal,
           phone: branchPhone,
+          ...(branchLat !== null && branchLng !== null ? { latitude: branchLat, longitude: branchLng } : {}),
         }),
       });
       setBranchName('');
       setBranchAddr('');
       setBranchPhone('');
+      setBranchLat(null);
+      setBranchLng(null);
       notifyOk('Sucursal añadida correctamente.');
       await onReload();
     } catch (err) {
@@ -640,6 +722,8 @@ export function ShopBossWorkspace({
     setEbCity(b.city);
     setEbPostal(b.postal_code);
     setEbPhone(b.phone || '');
+    setEbLat(typeof b.latitude === 'number' && Number.isFinite(b.latitude) ? b.latitude : null);
+    setEbLng(typeof b.longitude === 'number' && Number.isFinite(b.longitude) ? b.longitude : null);
     setEbHours({
       mon: parsed.mon || '09:30-20:30',
       tue: parsed.tue || '09:30-20:30',
@@ -661,11 +745,12 @@ export function ShopBossWorkspace({
           city: ebCity,
           postalCode: ebPostal,
           phone: ebPhone,
+          ...(ebLat !== null && ebLng !== null ? { latitude: ebLat, longitude: ebLng } : {}),
           openingHours: ebHours,
         }),
       });
       setEditingBranchId(null);
-      notifyOk('Datos y horario de la sucursal actualizados.');
+      notifyOk('Datos, ubicación y horario de la sucursal actualizados.');
       await onReload();
     } catch (err) {
       setErrorMsg((err as Error).message);
@@ -2033,6 +2118,59 @@ export function ShopBossWorkspace({
                           className="px-3 py-1.5 border border-[#D8D7D2] rounded-lg bg-white"
                         />
                       </div>
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-medium text-[#121316] flex items-center gap-1.5">
+                            <MapPin className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                            Ubicación exacta en mapa (haz clic en el mapa para ajustar el pin)
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={locatingBranch}
+                              onClick={() => locateBranchCoords('edit')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#D8D7D2] rounded-lg text-[11px] font-medium hover:border-[#121316] cursor-pointer"
+                            >
+                              <Search className="w-3 h-3" /> Ubicar dirección
+                            </button>
+                            <button
+                              type="button"
+                              disabled={locatingBranch}
+                              onClick={() => useGpsForBranch('edit')}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#D8D7D2] rounded-lg text-[11px] font-medium hover:border-[#121316] cursor-pointer"
+                            >
+                              <Navigation className="w-3 h-3" /> Usar mi GPS
+                            </button>
+                          </div>
+                        </div>
+                        {ebLat !== null && ebLng !== null && (
+                          <InteractiveMap
+                            heightClassName="h-[230px]"
+                            defaultZoom={16}
+                            showCoverageCircles={false}
+                            markers={[
+                              {
+                                id: br.id,
+                                kind: 'branch',
+                                title: ebName || br.name,
+                                subtitle: `${ebAddr}, ${ebCity}`,
+                                city: ebCity,
+                                lat: ebLat,
+                                lng: ebLng,
+                              },
+                            ]}
+                            onPickLocation={(lat, lng) => {
+                              setEbLat(lat);
+                              setEbLng(lng);
+                            }}
+                          />
+                        )}
+                        <p className="text-[11px] font-mono-num text-[#525866]">
+                          {ebLat !== null && ebLng !== null
+                            ? `Coordenadas: ${ebLat.toFixed(5)}, ${ebLng.toFixed(5)}`
+                            : 'Sin coordenadas guardadas todavía; se calcularán automáticamente al guardar.'}
+                        </p>
+                      </div>
                       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
                         {WEEKDAYS_UI.map((w) => (
                           <div key={w.key} className="bg-white p-2 rounded-lg border border-[#E6E5E1] text-xs">
@@ -2073,7 +2211,7 @@ export function ShopBossWorkspace({
               required
               value={branchName}
               onChange={(e) => setBranchName(e.target.value)}
-              placeholder="Nombre sede (ej. Sede Retiro)"
+              placeholder="Nombre sede (ej. Sede Centro)"
               className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
             />
             <input
@@ -2108,6 +2246,51 @@ export function ShopBossWorkspace({
               placeholder="Teléfono de la sucursal"
               className="w-full px-3 py-2 text-xs border border-[#D8D7D2] rounded-lg"
             />
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={locatingBranch}
+                onClick={() => locateBranchCoords('new')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#D8D7D2] rounded-lg text-[11px] font-medium hover:border-[#121316] cursor-pointer"
+              >
+                <Search className="w-3 h-3" /> Previsualizar en mapa
+              </button>
+              <button
+                type="button"
+                disabled={locatingBranch}
+                onClick={() => useGpsForBranch('new')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#D8D7D2] rounded-lg text-[11px] font-medium hover:border-[#121316] cursor-pointer"
+              >
+                <Navigation className="w-3 h-3" /> Usar mi GPS
+              </button>
+            </div>
+            {branchLat !== null && branchLng !== null && (
+              <div className="space-y-1">
+                <InteractiveMap
+                  heightClassName="h-[190px]"
+                  defaultZoom={16}
+                  showCoverageCircles={false}
+                  markers={[
+                    {
+                      id: 'new-branch',
+                      kind: 'branch',
+                      title: branchName || 'Nueva sucursal',
+                      subtitle: `${branchAddr}, ${branchCity}`,
+                      city: branchCity,
+                      lat: branchLat,
+                      lng: branchLng,
+                    },
+                  ]}
+                  onPickLocation={(lat, lng) => {
+                    setBranchLat(lat);
+                    setBranchLng(lng);
+                  }}
+                />
+                <p className="text-[11px] font-mono-num text-[#525866]">
+                  Pin fijado: {branchLat.toFixed(5)}, {branchLng.toFixed(5)} (clic en el mapa para moverlo)
+                </p>
+              </div>
+            )}
             <button type="submit" className="px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg cursor-pointer">
               Crear sucursal
             </button>

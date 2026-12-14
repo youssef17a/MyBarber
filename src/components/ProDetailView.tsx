@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, Star, MapPin, ShieldCheck, Globe, MessageSquare } from 'lucide-react';
+import { ArrowLeft, Star, MapPin, ShieldCheck, Globe, MessageSquare, Navigation } from 'lucide-react';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { ChatLaunchTarget, PaymentMethodCode, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
+import { InteractiveMap } from './InteractiveMap';
 
 interface ProDetailViewProps {
   slug: string;
@@ -27,6 +28,8 @@ interface ProDetailPayload {
     is_verified: number;
     home_service_enabled: number;
     home_base_city: string;
+    home_base_lat: number;
+    home_base_lng: number;
     max_radius_km: number;
     travel_fee_cents: number;
     coverage_zones_json: string;
@@ -44,6 +47,8 @@ interface ProDetailPayload {
     branch_name: string;
     city: string;
     address_line: string;
+    latitude?: number;
+    longitude?: number;
     role_title: string;
   }>;
   services: ServiceItem[];
@@ -222,6 +227,71 @@ export function ProDetailView({ slug, onNavigate, onBook, onStartChat }: ProDeta
           )}
         </div>
       </div>
+
+      {/* Interactive Coverage & Location Map */}
+      {(Boolean(pro.home_service_enabled) || affiliations.some((a) => Number.isFinite(a.latitude) && Number.isFinite(a.longitude))) && (
+        <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#121316]">
+                Mapa de cobertura y ubicación
+              </h2>
+              <p className="text-xs text-[#525866]">
+                {pro.home_service_enabled
+                  ? `Base en ${pro.home_base_city} · Radio de servicio a domicilio de ${pro.max_radius_km} km`
+                  : `${primaryShop?.name} · ${primaryShop?.address_line || pro.home_base_city}`}
+              </p>
+            </div>
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${Number(pro.home_base_lat || primaryShop?.latitude || 40.4168)},${Number(pro.home_base_lng || primaryShop?.longitude || -3.7038)}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-lg hover:border-[#121316]"
+            >
+              <Navigation className="w-3.5 h-3.5" /> Abrir en Google Maps
+            </a>
+          </div>
+          <InteractiveMap
+            markers={[
+              ...(pro.home_service_enabled
+                ? [
+                    {
+                      id: `pro:${pro.id}`,
+                      kind: 'pro' as const,
+                      title: pro.display_name,
+                      subtitle: `Base en ${pro.home_base_city}${zones.length ? ` · ${zones.slice(0, 2).join(', ')}` : ''}`,
+                      city: pro.home_base_city,
+                      lat: Number(pro.home_base_lat || 40.4168),
+                      lng: Number(pro.home_base_lng || -3.7038),
+                      ratingAvg: pro.rating_avg,
+                      ratingCount: pro.rating_count,
+                      travelFeeCents: pro.travel_fee_cents,
+                      radiusKm: pro.max_radius_km,
+                    },
+                  ]
+                : []),
+              ...affiliations
+                .filter((a) => Number.isFinite(a.latitude) && Number.isFinite(a.longitude))
+                .map((a) => ({
+                  id: `aff:${a.branch_id}`,
+                  kind: 'branch' as const,
+                  title: `${a.name} · ${a.branch_name}`,
+                  subtitle: `${a.address_line}, ${a.city}`,
+                  city: a.city,
+                  lat: Number(a.latitude),
+                  lng: Number(a.longitude),
+                  slug: a.slug,
+                })),
+            ]}
+            onOpenDetail={(item) => {
+              if (item.kind === 'branch' && item.slug) onNavigate({ view: 'shop', slug: item.slug });
+            }}
+            showCoverageCircles={true}
+            heightClassName="h-[280px] sm:h-[320px]"
+            defaultZoom={12}
+          />
+        </div>
+      )}
 
       {/* Services */}
       <div className="space-y-4">

@@ -1,9 +1,29 @@
-import { useEffect, useState } from 'react';
-import { Search, MapPin, Star, Heart, ArrowRight, Scissors, LocateFixed, Tag } from 'lucide-react';
-import { BarbershopCard, ProfessionalCard, PromotionItem, AuthUser } from '../types';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Search,
+  MapPin,
+  Star,
+  Heart,
+  ArrowRight,
+  Scissors,
+  LocateFixed,
+  Tag,
+  Sparkles,
+  Home,
+  Store,
+  X,
+} from 'lucide-react';
+import {
+  AuthUser,
+  BarbershopCard,
+  FeaturedHeroItem,
+  ProfessionalCard,
+  PromotionItem,
+} from '../types';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
+import { InteractiveMap, MapMarkerItem } from './InteractiveMap';
 import { useI18n } from '../lib/i18n';
 
 interface MarketplaceViewProps {
@@ -12,23 +32,66 @@ interface MarketplaceViewProps {
   onNavigate: (r: AppRoute) => void;
   onBook: (target: BookingTarget) => void;
   onRequireAuth: () => void;
+  onOpenBusinessRegister?: (role: 'barbershop_admin' | 'independent_pro') => void;
 }
 
-export function MarketplaceView({ initialModality = 'all', user, onNavigate, onBook, onRequireAuth }: MarketplaceViewProps) {
+const CREATIVE_EMPTY_EXPERIENCES = [
+  {
+    id: 'fade',
+    label: 'Skin Fade & Diseño',
+    headline: 'Tu corte de precisión, sin esperas ni llamadas',
+    detail: 'Elige silla, barbero y hora exacta en tiempo real. Confirma en segundos y paga al terminar en el local.',
+    meta: '35–45 min · En barbería · Efectivo, Tarjeta o Bizum',
+    image: '/src/assets/images/barber_fade_work_1796481143533.jpg',
+    Icon: Scissors,
+  },
+  {
+    id: 'beard',
+    label: 'Barba & Toalla Caliente',
+    headline: 'Ritual clásico cerca de ti',
+    detail: 'Compara valoraciones reales de clientes que ya han pasado por el sillón y encuentra tu barbería de confianza.',
+    meta: '30–50 min · Reseñas 100% verificadas · Cerca de tu zona',
+    image: '/src/assets/images/barber_beard_trim_1796481145808.jpg',
+    Icon: Store,
+  },
+  {
+    id: 'home',
+    label: 'Barbero a Domicilio',
+    headline: 'Un profesional certificado en la puerta de tu casa',
+    detail: 'Calculamos cobertura exacta por código postal o GPS, tiempo estimado de llegada y tarifa transparente.',
+    meta: 'Equipamiento esterilizado · En tu hogar u hotel',
+    image: '/src/assets/images/barber_home_kit_1796481144294.jpg',
+    Icon: Home,
+  },
+] as const;
+
+export function MarketplaceView({
+  initialModality = 'all',
+  user,
+  onNavigate,
+  onBook,
+  onRequireAuth,
+  onOpenBusinessRegister,
+}: MarketplaceViewProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState('');
   const [modality, setModality] = useState<'all' | 'shop' | 'home'>(initialModality);
   const [city, setCity] = useState('all');
+  const [availableCities, setAvailableCities] = useState<string[]>([]);
   const [specialty, setSpecialty] = useState('all');
   const [availableWithin, setAvailableWithin] = useState<number>(0);
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [barbershops, setBarbershops] = useState<BarbershopCard[]>([]);
   const [professionals, setProfessionals] = useState<ProfessionalCard[]>([]);
+  const [featuredHero, setFeaturedHero] = useState<FeaturedHeroItem | null>(null);
   const [promotions, setPromotions] = useState<PromotionItem[]>([]);
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
+  const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
   const [geoMessage, setGeoMessage] = useState('');
+  const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
+  const [creativeIdx, setCreativeIdx] = useState(0);
 
   useEffect(() => {
     setModality(initialModality);
@@ -43,18 +106,28 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
     if (city !== 'all') params.set('city', city);
     if (specialty !== 'all') params.set('specialty', specialty);
     if (availableWithin > 0) params.set('available_within', String(availableWithin));
+    if (userLocation) {
+      params.set('lat', String(userLocation.lat));
+      params.set('lng', String(userLocation.lng));
+    }
 
-    apiFetch<{ barbershops: BarbershopCard[]; professionals: ProfessionalCard[]; promotions: PromotionItem[] }>(
-      `/marketplace/discover?${params.toString()}`
-    )
+    apiFetch<{
+      availableCities?: string[];
+      featuredHero?: FeaturedHeroItem | null;
+      barbershops: BarbershopCard[];
+      professionals: ProfessionalCard[];
+      promotions: PromotionItem[];
+    }>(`/marketplace/discover?${params.toString()}`)
       .then((res) => {
         setBarbershops(res.barbershops);
         setProfessionals(res.professionals);
         setPromotions(res.promotions);
+        setAvailableCities(res.availableCities || []);
+        setFeaturedHero(res.featuredHero ?? null);
       })
       .catch((err) => setFetchError((err as Error).message || 'No se pudo cargar el catálogo.'))
       .finally(() => setLoading(false));
-  }, [query, modality, city, specialty, availableWithin]);
+  }, [query, modality, city, specialty, availableWithin, userLocation]);
 
   const toggleFavorite = async (targetType: 'barbershop' | 'professional', targetId: string) => {
     if (!user) {
@@ -77,19 +150,83 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
     }
   };
 
-  const requestUserLocation = () => {
+  const requestUserLocation = (switchToMap = false) => {
     if (!navigator.geolocation) {
       setGeoMessage(t('mkt.geoUnsupported'));
       return;
     }
+    setGeoMessage('Obteniendo tu ubicación GPS...');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setGeoMessage(`GPS (${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)})`);
-        setCity('Madrid');
+        const nextCoords = {
+          lat: Number(pos.coords.latitude.toFixed(6)),
+          lng: Number(pos.coords.longitude.toFixed(6)),
+        };
+        setUserLocation(nextCoords);
+        setCity('all');
+        setGeoMessage(
+          `GPS activo (${nextCoords.lat.toFixed(3)}, ${nextCoords.lng.toFixed(3)}) · Ordenado por cercanía`
+        );
+        if (switchToMap) setViewMode('map');
       },
-      () => setGeoMessage(t('mkt.geoDenied'))
+      () => setGeoMessage(t('mkt.geoDenied')),
+      { enableHighAccuracy: true, timeout: 8000 }
     );
   };
+
+  const clearUserLocation = () => {
+    setUserLocation(null);
+    setGeoMessage('');
+  };
+
+  const mapMarkers: MapMarkerItem[] = useMemo(() => {
+    const list: MapMarkerItem[] = [];
+    if (modality !== 'home') {
+      for (const shop of barbershops) {
+        list.push({
+          id: `shop:${shop.id}`,
+          kind: 'shop',
+          title: shop.name,
+          subtitle: `${shop.address_line}, ${shop.city}`,
+          city: shop.city,
+          lat: shop.latitude,
+          lng: shop.longitude,
+          ratingAvg: shop.rating_avg,
+          ratingCount: shop.rating_count,
+          priceCents: shop.min_price_cents,
+          distanceKm: shop.distance_km,
+          slug: shop.slug,
+        });
+      }
+    }
+    if (modality !== 'shop') {
+      for (const pro of professionals.filter((p) => p.home_service_enabled)) {
+        list.push({
+          id: `pro:${pro.id}`,
+          kind: 'pro',
+          title: pro.display_name,
+          subtitle: `${pro.home_base_city}${pro.coverage_zones.length ? ` · ${pro.coverage_zones.slice(0, 2).join(', ')}` : ''}`,
+          city: pro.home_base_city,
+          lat: pro.home_base_lat,
+          lng: pro.home_base_lng,
+          ratingAvg: pro.rating_avg,
+          ratingCount: pro.rating_count,
+          priceCents: pro.min_price_cents,
+          travelFeeCents: pro.travel_fee_cents,
+          distanceKm: pro.distance_km,
+          radiusKm: pro.max_radius_km,
+          slug: pro.slug,
+        });
+      }
+    }
+    return list;
+  }, [barbershops, professionals, modality]);
+
+  const activeExperience = CREATIVE_EMPTY_EXPERIENCES[creativeIdx] || CREATIVE_EMPTY_EXPERIENCES[0];
+  const heroImageFallback =
+    featuredHero?.type === 'pro'
+      ? '/src/assets/images/barber_home_kit_1796481144294.jpg'
+      : '/src/assets/images/hero_barbershop_studio_1796481143731.jpg';
 
   return (
     <div className="space-y-16 pb-20">
@@ -130,9 +267,11 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                     className="px-3 py-2.5 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                   >
                     <option value="all">{t('mkt.allCities')}</option>
-                    <option value="Madrid">Madrid</option>
-                    <option value="Barcelona">Barcelona</option>
-                    <option value="Valencia">Valencia</option>
+                    {availableCities.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
                   </select>
                 </div>
 
@@ -157,42 +296,154 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                     ))}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={requestUserLocation}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#121316] hover:text-[#9A6B2F] transition-colors cursor-pointer"
-                  >
-                    <LocateFixed className="w-3.5 h-3.5" />
-                    {t('mkt.nearMe')}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => requestUserLocation(false)}
+                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
+                        userLocation
+                          ? 'bg-[#121316] text-white'
+                          : 'text-[#121316] hover:text-[#9A6B2F]'
+                      }`}
+                    >
+                      <LocateFixed className="w-3.5 h-3.5" />
+                      {t('mkt.nearMe')}
+                    </button>
+                    {userLocation && (
+                      <button
+                        type="button"
+                        onClick={clearUserLocation}
+                        title="Quitar filtro GPS"
+                        className="p-1 text-[#525866] hover:text-[#121316] cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                 </div>
-                {geoMessage && <p className="text-xs text-[#525866]">{geoMessage}</p>}
+                {geoMessage && <p className="text-xs text-[#15803D] font-medium">{geoMessage}</p>}
               </div>
             </div>
 
+            {/* Dynamic Right Hero: Top-rated active barbershop (or top pro, or creative end-user showcase when empty) */}
             <div className="lg:col-span-6">
-              <div className="relative h-full min-h-[280px] rounded-xl overflow-hidden border border-[#E6E5E1] bg-[#1C1E22]">
-                <img
-                  src="/src/assets/images/hero_barbershop_studio_1796481143731.jpg"
-                  alt="Navaja & Roble"
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/20 to-transparent" />
-                <div className="absolute bottom-5 left-5 right-5 flex items-end justify-between gap-4 text-white">
-                  <div>
-                    <p className="text-xs text-white/80">Navaja & Roble Barbería · Chamberí, Madrid</p>
-                    <p className="font-display text-lg font-semibold">{t('mkt.val4Desc')}</p>
+              {featuredHero ? (
+                <div className="relative h-full min-h-[300px] rounded-xl overflow-hidden border border-[#E6E5E1] bg-[#1C1E22]">
+                  <img
+                    src={safeImageUrl(featuredHero.imageUrl) || heroImageFallback}
+                    alt={featuredHero.name}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-black/15" />
+
+                  <div className="absolute top-4 left-4 right-4 flex items-center justify-between gap-2 text-white text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium tracking-wide uppercase text-[#F6E3BA]">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      {featuredHero.type === 'shop' ? 'Mejor valorada en MYBARBER' : 'Profesional destacado'}
+                    </span>
+                    <span className="inline-flex items-center gap-1 font-mono-num font-semibold bg-black/55 backdrop-blur-xs px-2.5 py-1 rounded-md border border-white/15">
+                      <Star className="w-3.5 h-3.5 fill-[#F6E3BA] text-[#F6E3BA]" />
+                      {featuredHero.ratingAvg.toFixed(1)} ({featuredHero.ratingCount})
+                    </span>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onNavigate({ view: 'shop', slug: 'navaja-y-roble-madrid' })}
-                    className="px-3.5 py-2 bg-white text-[#121316] text-xs font-semibold rounded-lg hover:bg-[#F3F2EF] whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    {t('mkt.viewShop')}
-                  </button>
+
+                  <div className="absolute bottom-5 left-5 right-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4 text-white">
+                    <div className="space-y-1">
+                      <p className="text-xs text-white/80 flex items-center gap-1.5">
+                        <MapPin className="w-3.5 h-3.5 text-[#F6E3BA]" />
+                        {featuredHero.city}
+                        {featuredHero.addressLine ? ` · ${featuredHero.addressLine}` : ''}
+                      </p>
+                      <h2 className="font-display text-xl sm:text-2xl font-bold leading-tight">
+                        {featuredHero.name}
+                      </h2>
+                      <p className="text-xs font-mono-num text-white/85">
+                        {t('mkt.from')} {formatEur(featuredHero.minPriceCents)} · Pago presencial en persona
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onNavigate(
+                          featuredHero.type === 'pro'
+                            ? { view: 'pro', slug: featuredHero.slug }
+                            : { view: 'shop', slug: featuredHero.slug }
+                        )
+                      }
+                      className="px-4 py-2.5 bg-white text-[#121316] text-xs font-semibold rounded-lg hover:bg-[#F3F2EF] whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-1.5"
+                    >
+                      {featuredHero.type === 'pro' ? 'Ver profesional' : t('mkt.viewShop')}
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
+              ) : (
+                <div className="relative h-full min-h-[300px] rounded-xl overflow-hidden border border-[#272A30] bg-[#121316] text-white flex flex-col justify-between p-5 sm:p-6">
+                  <img
+                    src={activeExperience.image}
+                    alt={activeExperience.label}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover opacity-30 transition-opacity duration-300"
+                  />
+                  <div className="relative z-10 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold uppercase tracking-wider text-[#F6E3BA]">
+                        Experiencia MYBARBER
+                      </span>
+                      <div className="flex flex-wrap gap-1 bg-black/45 p-1 rounded-lg border border-white/10">
+                        {CREATIVE_EMPTY_EXPERIENCES.map((exp, idx) => (
+                          <button
+                            key={exp.id}
+                            type="button"
+                            onClick={() => setCreativeIdx(idx)}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                              creativeIdx === idx
+                                ? 'bg-white text-[#121316]'
+                                : 'text-white/75 hover:text-white'
+                            }`}
+                          >
+                            {exp.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <div className="inline-flex items-center gap-2 text-xs text-[#F6E3BA]">
+                        <activeExperience.Icon className="w-4 h-4" />
+                        <span className="font-mono-num">{activeExperience.meta}</span>
+                      </div>
+                      <h2 className="font-display text-xl sm:text-2xl font-bold leading-snug text-white">
+                        {activeExperience.headline}
+                      </h2>
+                      <p className="text-xs sm:text-sm text-white/80 leading-relaxed max-w-lg">
+                        {activeExperience.detail}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="relative z-10 pt-5 mt-5 border-t border-white/15 flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => requestUserLocation(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white text-[#121316] text-xs font-semibold rounded-lg hover:bg-[#F3F2EF] cursor-pointer"
+                    >
+                      <LocateFixed className="w-3.5 h-3.5" />
+                      Ver mapa cerca de mí
+                    </button>
+                    {onOpenBusinessRegister && (
+                      <button
+                        type="button"
+                        onClick={() => onOpenBusinessRegister('barbershop_admin')}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-white/30 text-white text-xs font-medium rounded-lg hover:bg-white/10 cursor-pointer"
+                      >
+                        ¿Tienes barbería? Regístrala <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -281,53 +532,72 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
           </div>
         )}
 
-        {/* Interactive Geo Coordinate Map View */}
+        {/* Real Interactive Google Maps View */}
         {viewMode === 'map' && (
-          <div className="bg-white border border-[#E6E5E1] rounded-xl p-6 space-y-4">
-            <div className="flex items-center justify-between">
+          <div className="bg-white border border-[#E6E5E1] rounded-xl p-4 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-lg font-semibold text-[#121316]">{t('mkt.mapTitle')}</h2>
                 <p className="text-xs text-[#525866]">{t('mkt.mapSub')}</p>
               </div>
-              <span className="text-xs font-mono-num text-[#525866]">
-                {barbershops.length} · {professionals.length}
-              </span>
+              <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866]">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#121316] border border-[#9A6B2F]" />
+                  {barbershops.length} barberías
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#15803D]" />
+                  {professionals.filter((p) => p.home_service_enabled).length} a domicilio
+                </span>
+                {userLocation && (
+                  <span className="inline-flex items-center gap-1.5 text-[#2563EB] font-medium">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB]" />
+                    Tu GPS
+                  </span>
+                )}
+              </div>
             </div>
 
-            <div className="relative h-[360px] bg-[#F3F2EF] border border-[#E6E5E1] rounded-lg overflow-hidden p-6 grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
-              {modality !== 'home' && barbershops.map((shop) => (
-                <button
-                  key={shop.id}
-                  type="button"
-                  onClick={() => onNavigate({ view: 'shop', slug: shop.slug })}
-                  className="text-left p-4 bg-white border border-[#D8D7D2] rounded-xl hover:border-[#121316] transition-colors cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-xs text-[#9A6B2F] font-medium">
-                    <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {shop.city}</span>
-                    <span className="font-mono-num">{shop.latitude.toFixed(3)}, {shop.longitude.toFixed(3)}</span>
-                  </div>
-                  <p className="font-display font-semibold text-[#121316]">{shop.name}</p>
-                  <p className="text-xs text-[#525866]">{shop.address_line}</p>
-                  <p className="text-xs font-mono-num text-[#121316]">Desde {formatEur(shop.min_price_cents)} · {shop.rating_avg.toFixed(1)} ★</p>
-                </button>
-              ))}
-              {modality !== 'shop' && professionals.filter((p) => p.home_service_enabled).map((pro) => (
-                <button
-                  key={pro.id}
-                  type="button"
-                  onClick={() => onNavigate({ view: 'pro', slug: pro.slug })}
-                  className="text-left p-4 bg-white border border-[#D8D7D2] rounded-xl hover:border-[#121316] transition-colors cursor-pointer space-y-1.5"
-                >
-                  <div className="flex items-center justify-between text-xs text-[#15803D] font-medium">
-                    <span className="inline-flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> Radio {pro.max_radius_km} km</span>
-                    <span className="font-mono-num">{pro.home_base_city}</span>
-                  </div>
-                  <p className="font-display font-semibold text-[#121316]">{pro.display_name} (A domicilio)</p>
-                  <p className="text-xs text-[#525866]">{pro.coverage_zones.slice(0, 3).join(', ')}</p>
-                  <p className="text-xs font-mono-num text-[#121316]">Desplazamiento +{formatEur(pro.travel_fee_cents)}</p>
-                </button>
-              ))}
-            </div>
+            <InteractiveMap
+              markers={mapMarkers}
+              userLocation={userLocation}
+              selectedId={selectedMapId}
+              onSelectMarker={(item) => setSelectedMapId(item.id)}
+              onOpenDetail={(item) => {
+                if (!item.slug) return;
+                onNavigate(item.kind === 'pro' ? { view: 'pro', slug: item.slug } : { view: 'shop', slug: item.slug });
+              }}
+              heightClassName="h-[420px] sm:h-[500px]"
+              emptyLabel="No hay establecimientos o barberos en esta selección todavía."
+            />
+
+            {mapMarkers.length > 0 && (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 pt-1">
+                {mapMarkers.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => setSelectedMapId(item.id)}
+                    className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer space-y-1 ${
+                      selectedMapId === item.id
+                        ? 'border-[#121316] bg-[#FAF7F2]'
+                        : 'border-[#E6E5E1] bg-[#F8F8F7] hover:border-[#121316]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-medium">
+                      <span className={item.kind === 'pro' ? 'text-[#15803D]' : 'text-[#9A6B2F]'}>
+                        {item.kind === 'pro' ? `A domicilio · ${item.radiusKm || 10} km` : item.city}
+                      </span>
+                      {typeof item.distanceKm === 'number' && (
+                        <span className="font-mono-num text-[#15803D]">a {item.distanceKm.toFixed(1)} km</span>
+                      )}
+                    </div>
+                    <p className="font-display font-semibold text-sm text-[#121316] truncate">{item.title}</p>
+                    <p className="text-xs text-[#525866] truncate">{item.subtitle}</p>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
@@ -344,9 +614,18 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                 {[1, 2].map((n) => <div key={n} className="h-64 bg-white border border-[#E6E5E1] rounded-xl animate-pulse" />)}
               </div>
             ) : barbershops.length === 0 ? (
-              <p className="text-sm text-[#525866] py-8 border border-[#E6E5E1] bg-white rounded-xl text-center">
-                {t('mkt.noShops')}
-              </p>
+              <div className="py-10 px-6 border border-[#E6E5E1] bg-white rounded-xl text-center space-y-3">
+                <p className="text-sm text-[#525866]">{t('mkt.noShops')}</p>
+                {onOpenBusinessRegister && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenBusinessRegister('barbershop_admin')}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
+                  >
+                    Registrar mi barbería <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="grid md:grid-cols-2 gap-6">
                 {barbershops.map((shop) => (
@@ -385,6 +664,9 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
                         <p className="text-xs text-[#525866]">
                           {shop.city} · {shop.address_line} · {shop.branch_count} {t('mkt.branches')} · {t('mkt.from')}{' '}
                           <span className="font-mono-num font-medium text-[#121316]">{formatEur(shop.min_price_cents)}</span>
+                          {typeof shop.distance_km === 'number' && (
+                            <span className="font-mono-num font-semibold text-[#15803D]"> · a {shop.distance_km.toFixed(1)} km</span>
+                          )}
                         </p>
                         <p className="text-sm text-[#525866] line-clamp-2 pt-1">{shop.description}</p>
                         {shop.accepted_payment_methods && shop.accepted_payment_methods.length > 0 && (
@@ -423,110 +705,113 @@ export function MarketplaceView({ initialModality = 'all', user, onNavigate, onB
           </div>
         )}
 
-        {/* Home-Service Professionals Section (Only barbers working at home on main page) */}
+        {/* Home-Service Professionals Section */}
         {modality !== 'shop' && (
-        <div className="space-y-5">
-          <div className="flex items-baseline justify-between">
-            <h2 className="font-display text-2xl font-bold text-[#121316]">
-              {t('mkt.homeProsHeading')}
-            </h2>
-            <span className="text-xs font-mono-num text-[#525866]">{professionals.length} {t('mkt.homeCount')}</span>
-          </div>
+          <div className="space-y-5">
+            <div className="flex items-baseline justify-between">
+              <h2 className="font-display text-2xl font-bold text-[#121316]">
+                {t('mkt.homeProsHeading')}
+              </h2>
+              <span className="text-xs font-mono-num text-[#525866]">{professionals.length} {t('mkt.homeCount')}</span>
+            </div>
 
-          {professionals.length === 0 ? (
-            <p className="text-sm text-[#525866] py-8 border border-[#E6E5E1] bg-white rounded-xl text-center">
-              {t('mkt.noHomePros')}
-            </p>
-          ) : (
-            <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
-              {professionals.map((pro) => (
-                <article key={pro.id} className="bg-white border border-[#E6E5E1] rounded-xl p-5 flex flex-col justify-between space-y-4">
-                  <div className="space-y-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-lg overflow-hidden bg-[#F3F2EF] border border-[#E6E5E1] shrink-0">
-                          {safeImageUrl(pro.avatar_url) ? (
-                            <img
-                              src={safeImageUrl(pro.avatar_url)}
-                              alt={pro.display_name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center text-sm font-semibold text-[#525866]">
-                              {pro.display_name.slice(0, 2).toUpperCase()}
-                            </div>
-                          )}
+            {professionals.length === 0 ? (
+              <p className="text-sm text-[#525866] py-8 border border-[#E6E5E1] bg-white rounded-xl text-center">
+                {t('mkt.noHomePros')}
+              </p>
+            ) : (
+              <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-5">
+                {professionals.map((pro) => (
+                  <article key={pro.id} className="bg-white border border-[#E6E5E1] rounded-xl p-5 flex flex-col justify-between space-y-4">
+                    <div className="space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <div className="w-12 h-12 rounded-lg overflow-hidden bg-[#F3F2EF] border border-[#E6E5E1] shrink-0">
+                            {safeImageUrl(pro.avatar_url) ? (
+                              <img
+                                src={safeImageUrl(pro.avatar_url)}
+                                alt={pro.display_name}
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <div className="w-full h-full flex items-center justify-center text-sm font-semibold text-[#525866]">
+                                {pro.display_name.slice(0, 2).toUpperCase()}
+                              </div>
+                            )}
+                          </div>
+                          <div>
+                            <h3 className="font-display font-semibold text-[#121316] leading-tight">{pro.display_name}</h3>
+                            <p className="text-xs text-[#525866] mt-0.5">
+                              {pro.home_base_city} · {pro.work_mode === 'home' ? t('mkt.modeHome') : pro.work_mode === 'hybrid' ? t('mkt.modeHybrid') : t('mkt.modeShop')}
+                              {typeof pro.distance_km === 'number' && (
+                                <span className="font-mono-num font-semibold text-[#15803D]"> · {pro.distance_km.toFixed(1)} km</span>
+                              )}
+                            </p>
+                          </div>
                         </div>
-                        <div>
-                          <h3 className="font-display font-semibold text-[#121316] leading-tight">{pro.display_name}</h3>
-                          <p className="text-xs text-[#525866] mt-0.5">
-                            {pro.home_base_city} · {pro.work_mode === 'home' ? t('mkt.modeHome') : pro.work_mode === 'hybrid' ? t('mkt.modeHybrid') : t('mkt.modeShop')}
-                          </p>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={() => toggleFavorite('professional', pro.id)}
+                          aria-label={pro.display_name}
+                          className="text-[#525866] hover:text-[#DC2626] cursor-pointer"
+                        >
+                          <Heart className={`w-4 h-4 ${favorites.has(pro.id) ? 'fill-[#DC2626] text-[#DC2626]' : ''}`} />
+                        </button>
                       </div>
+
+                      <div className="text-xs text-[#525866] space-y-1">
+                        <p className="text-[#121316] font-medium">
+                          {pro.specialties.join(' · ')}
+                        </p>
+                        <p className="font-mono-num">
+                          {pro.rating_avg.toFixed(1)} ★ ({pro.rating_count}) · Radio {pro.max_radius_km} km
+                        </p>
+                        {pro.next_slot_label && (
+                          <p className="text-[#15803D] font-medium font-mono-num">{t('mkt.nextSlot')} {pro.next_slot_label}</p>
+                        )}
+                        {pro.accepted_payment_methods && pro.accepted_payment_methods.length > 0 && (
+                          <p className="text-[11px] text-[#525866]">
+                            {pro.accepted_payment_methods.map((m) => t(`pay.${m}`)).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="pt-3 border-t border-[#F0EFEA] flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => toggleFavorite('professional', pro.id)}
-                        aria-label={pro.display_name}
-                        className="text-[#525866] hover:text-[#DC2626] cursor-pointer"
+                        onClick={() => onNavigate({ view: 'pro', slug: pro.slug })}
+                        className="text-xs font-medium text-[#121316] hover:text-[#9A6B2F] cursor-pointer"
                       >
-                        <Heart className={`w-4 h-4 ${favorites.has(pro.id) ? 'fill-[#DC2626] text-[#DC2626]' : ''}`} />
+                        {t('mkt.viewPortfolio')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onBook({
+                            barbershopId: pro.barbershop_id,
+                            barbershopName: pro.barbershop_name,
+                            branchId: pro.branch_id || null,
+                            branchName: null,
+                            professionalId: pro.id,
+                            professionalName: pro.display_name,
+                            supportsShop: pro.work_mode !== 'home',
+                            supportsHome: Boolean(pro.home_service_enabled),
+                            acceptedPaymentMethods: pro.accepted_payment_methods,
+                            services: pro.services,
+                          })
+                        }
+                        className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
+                      >
+                        {t('mkt.book')}
                       </button>
                     </div>
-
-                    <div className="text-xs text-[#525866] space-y-1">
-                      <p className="text-[#121316] font-medium">
-                        {pro.specialties.join(' · ')}
-                      </p>
-                      <p className="font-mono-num">
-                        {pro.rating_avg.toFixed(1)} ★ ({pro.rating_count}) · {pro.completed_services_count} {t('mkt.servicesCount')}
-                      </p>
-                      {pro.next_slot_label && (
-                        <p className="text-[#15803D] font-medium font-mono-num">{t('mkt.nextSlot')} {pro.next_slot_label}</p>
-                      )}
-                      {pro.accepted_payment_methods && pro.accepted_payment_methods.length > 0 && (
-                        <p className="text-[11px] text-[#525866]">
-                          {pro.accepted_payment_methods.map((m) => t(`pay.${m}`)).join(' · ')}
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-[#F0EFEA] flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate({ view: 'pro', slug: pro.slug })}
-                      className="text-xs font-medium text-[#121316] hover:text-[#9A6B2F] cursor-pointer"
-                    >
-                      {t('mkt.viewPortfolio')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onBook({
-                          barbershopId: pro.barbershop_id,
-                          barbershopName: pro.barbershop_name,
-                          branchId: pro.branch_id || null,
-                          branchName: null,
-                          professionalId: pro.id,
-                          professionalName: pro.display_name,
-                          supportsShop: pro.work_mode !== 'home',
-                          supportsHome: Boolean(pro.home_service_enabled),
-                          acceptedPaymentMethods: pro.accepted_payment_methods,
-                          services: pro.services,
-                        })
-                      }
-                      className="px-3 py-1.5 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] cursor-pointer"
-                    >
-                      {t('mkt.book')}
-                    </button>
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
+                  </article>
+                ))}
+              </div>
+            )}
+          </div>
         )}
 
         {/* Active Promotions Strip */}

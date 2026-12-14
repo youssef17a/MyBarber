@@ -7,10 +7,13 @@ import {
   Copy,
   Download,
   Heart,
+  MapPin,
   MessageSquare,
+  Navigation,
   Plus,
   RotateCcw,
   Scissors,
+  Search,
   Store,
   Trash2,
   User,
@@ -31,6 +34,7 @@ import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
+import { InteractiveMap } from './InteractiveMap';
 
 export interface ClientDashboardData {
   favoriteShops: Array<{
@@ -905,6 +909,15 @@ export function ProWorkspacePanels({
 
   const [homeEnabled, setHomeEnabled] = useState(Boolean(proData.pro.home_service_enabled));
   const [homeCity, setHomeCity] = useState(String(proData.pro.home_base_city || 'Madrid'));
+  const [homeLat, setHomeLat] = useState(() => {
+    const n = Number(proData.pro.home_base_lat);
+    return Number.isFinite(n) && n !== 0 ? n : 40.4168;
+  });
+  const [homeLng, setHomeLng] = useState(() => {
+    const n = Number(proData.pro.home_base_lng);
+    return Number.isFinite(n) && n !== 0 ? n : -3.7038;
+  });
+  const [locatingProBase, setLocatingProBase] = useState(false);
   const [homeRadius, setHomeRadius] = useState(Number(proData.pro.max_radius_km || 12));
   const [homeFeeEur, setHomeFeeEur] = useState(String(Number(proData.pro.travel_fee_cents || 800) / 100));
   const [homeZonesStr, setHomeZonesStr] = useState(() => {
@@ -1346,6 +1359,61 @@ export function ProWorkspacePanels({
       }
     };
 
+    const locateProBase = async () => {
+      const zoneHint = homeZonesStr.split(',')[0]?.trim() || '';
+      if (!homeCity.trim() && !zoneHint) {
+        setErrorMsg('Introduce tu ciudad base o zona para localizarla.');
+        return;
+      }
+      setLocatingProBase(true);
+      try {
+        const geo = await apiFetch<{
+          lat: number;
+          lng: number;
+          formattedAddress?: string;
+          quotaExceeded?: boolean;
+        }>('/geocode', {
+          method: 'POST',
+          body: JSON.stringify({ addressLine: zoneHint, city: homeCity }),
+        });
+        if (geo.quotaExceeded) {
+          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+        }
+        setHomeLat(geo.lat);
+        setHomeLng(geo.lng);
+        notifyOk(
+          geo.formattedAddress
+            ? `Punto base actualizado a ${geo.formattedAddress}.`
+            : 'Punto base actualizado en el mapa.'
+        );
+      } catch (err) {
+        setErrorMsg((err as Error).message);
+      } finally {
+        setLocatingProBase(false);
+      }
+    };
+
+    const useGpsForProBase = () => {
+      if (!navigator.geolocation) {
+        setErrorMsg('Tu navegador no admite geolocalización GPS.');
+        return;
+      }
+      setLocatingProBase(true);
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          setHomeLat(Number(pos.coords.latitude.toFixed(6)));
+          setHomeLng(Number(pos.coords.longitude.toFixed(6)));
+          setLocatingProBase(false);
+          notifyOk('Coordenadas GPS fijadas como tu punto base.');
+        },
+        () => {
+          setLocatingProBase(false);
+          setErrorMsg('No se pudo obtener tu GPS. Revisa los permisos del navegador.');
+        },
+        { enableHighAccuracy: true, timeout: 8000 }
+      );
+    };
+
     const saveProProfile = async (e: FormEvent) => {
       e.preventDefault();
       if (acceptedMethods.length === 0) {
@@ -1362,6 +1430,8 @@ export function ProWorkspacePanels({
             bio,
             homeServiceEnabled: homeEnabled,
             homeBaseCity: homeCity,
+            homeBaseLat: homeLat,
+            homeBaseLng: homeLng,
             maxRadiusKm: Number(homeRadius),
             travelFeeCents: Math.round(Number(homeFeeEur) * 100),
             coverageZones: homeZonesStr,
@@ -1465,22 +1535,75 @@ export function ProWorkspacePanels({
               Activar servicio a domicilio (aparecer en la sección A Domicilio)
             </label>
             {homeEnabled && (
-              <div className="grid sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[#525866] mb-1">Ciudad base</label>
-                  <input type="text" value={homeCity} onChange={(e) => setHomeCity(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg" />
+              <div className="space-y-3">
+                <div className="grid sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[#525866] mb-1">Ciudad base</label>
+                    <input type="text" value={homeCity} onChange={(e) => setHomeCity(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg" />
+                  </div>
+                  <div>
+                    <label className="block text-[#525866] mb-1">Radio máximo (km)</label>
+                    <input type="number" min={1} max={100} value={homeRadius} onChange={(e) => setHomeRadius(Number(e.target.value))} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
+                  </div>
+                  <div>
+                    <label className="block text-[#525866] mb-1">Desplazamiento (€)</label>
+                    <input type="number" min={0} step="0.5" value={homeFeeEur} onChange={(e) => setHomeFeeEur(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
+                  </div>
+                  <div>
+                    <label className="block text-[#525866] mb-1">Barrios / Zonas</label>
+                    <input type="text" value={homeZonesStr} onChange={(e) => setHomeZonesStr(e.target.value)} placeholder="Centro, Eixample, Triana..." className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg" />
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-[#525866] mb-1">Radio máximo (km)</label>
-                  <input type="number" min={1} max={100} value={homeRadius} onChange={(e) => setHomeRadius(Number(e.target.value))} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                </div>
-                <div>
-                  <label className="block text-[#525866] mb-1">Desplazamiento (€)</label>
-                  <input type="number" min={0} step="0.5" value={homeFeeEur} onChange={(e) => setHomeFeeEur(e.target.value)} className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg font-mono-num" />
-                </div>
-                <div>
-                  <label className="block text-[#525866] mb-1">Barrios / Zonas</label>
-                  <input type="text" value={homeZonesStr} onChange={(e) => setHomeZonesStr(e.target.value)} placeholder="Centro, Chamberí" className="w-full px-3 py-2 border border-[#D8D7D2] rounded-lg" />
+
+                <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-xl space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[#121316] flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-[#15803D]" />
+                      Tu zona de cobertura real ({Number(homeRadius) || 0} km alrededor del pin)
+                    </span>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={locatingProBase}
+                        onClick={locateProBase}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#D8D7D2] rounded-lg text-[11px] font-medium hover:border-[#121316] cursor-pointer"
+                      >
+                        <Search className="w-3 h-3" /> Ubicar ciudad
+                      </button>
+                      <button
+                        type="button"
+                        disabled={locatingProBase}
+                        onClick={useGpsForProBase}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#D8D7D2] rounded-lg text-[11px] font-medium hover:border-[#121316] cursor-pointer"
+                      >
+                        <Navigation className="w-3 h-3" /> Usar mi GPS actual
+                      </button>
+                    </div>
+                  </div>
+                  <InteractiveMap
+                    heightClassName="h-[240px]"
+                    defaultZoom={12}
+                    showCoverageCircles={true}
+                    markers={[
+                      {
+                        id: String(proData.pro.id || 'pro-base'),
+                        kind: 'pro',
+                        title: displayName || 'Tu base',
+                        subtitle: homeZonesStr || homeCity,
+                        city: homeCity,
+                        lat: homeLat,
+                        lng: homeLng,
+                        radiusKm: Number(homeRadius) || 10,
+                      },
+                    ]}
+                    onPickLocation={(lat, lng) => {
+                      setHomeLat(lat);
+                      setHomeLng(lng);
+                    }}
+                  />
+                  <p className="text-[11px] font-mono-num text-[#525866]">
+                    Centro base: {homeLat.toFixed(5)}, {homeLng.toFixed(5)} · Haz clic en el mapa para mover tu punto de salida y pulsa «Guardar perfil».
+                  </p>
                 </div>
               </div>
             )}

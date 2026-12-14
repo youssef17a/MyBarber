@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { X, CheckCircle2, MapPin, Clock, AlertCircle, Banknote, CreditCard, Smartphone, ShieldCheck } from 'lucide-react';
+import { X, CheckCircle2, MapPin, Clock, AlertCircle, Banknote, CreditCard, Smartphone, ShieldCheck, LocateFixed } from 'lucide-react';
 import { AuthUser, LegalDocType, PaymentMethodCode, ServiceItem } from '../types';
 import { apiFetch, formatEur, toLocalDateStr } from '../lib/api';
 import { useI18n } from '../lib/i18n';
@@ -161,6 +161,34 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onOpenLegal
     }
   };
 
+  const checkCoverageWithGps = () => {
+    if (!navigator.geolocation) {
+      setError('Tu navegador no admite geolocalización GPS.');
+      return;
+    }
+    setError('');
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const lat = Number(pos.coords.latitude.toFixed(6));
+        const lng = Number(pos.coords.longitude.toFixed(6));
+        const addrLabel = homeAddress.trim() || `Ubicación GPS (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+        if (!homeAddress.trim()) setHomeAddress(addrLabel);
+        try {
+          const q = await apiFetch<NonNullable<typeof homeQuote>>('/availability/home-quote', {
+            method: 'POST',
+            body: JSON.stringify({ professionalId: target.professionalId, address: addrLabel, lat, lng }),
+          });
+          setHomeQuote(q);
+          if (!q.covered) setError(q.reason || 'Tu ubicación supera el radio de cobertura.');
+        } catch (err) {
+          setError((err as Error).message);
+        }
+      },
+      () => setError('No se pudo obtener tu GPS. Introduce la dirección manualmente.'),
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  };
+
   const handleConfirm = async () => {
     if (!user) {
       onRequireAuth();
@@ -283,14 +311,22 @@ export function BookingModal({ target, user, onClose, onRequireAuth, onOpenLegal
             {modality === 'home' && (
               <div className="p-4 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg space-y-2.5">
                 <label className="block text-xs font-medium text-[#121316]">{t('book.homeAddrLabel')}</label>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   <input
                     type="text"
                     value={homeAddress}
                     onChange={(e) => setHomeAddress(e.target.value)}
                     placeholder="Calle de Alcalá 120, Madrid"
-                    className="flex-1 px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                    className="flex-1 min-w-[180px] px-3 py-2 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                   />
+                  <button
+                    type="button"
+                    onClick={checkCoverageWithGps}
+                    title="Calcular con mi GPS actual"
+                    className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium bg-white border border-[#D8D7D2] text-[#121316] rounded-lg hover:border-[#121316] whitespace-nowrap cursor-pointer"
+                  >
+                    <LocateFixed className="w-3.5 h-3.5" /> GPS
+                  </button>
                   <button
                     type="button"
                     onClick={checkCoverage}

@@ -120,11 +120,26 @@ export interface BarbershopCard {
   address_line: string;
   latitude: number;
   longitude: number;
+  distance_km?: number | null;
   min_price_cents: number;
   branch_count: number;
   pro_count: number;
   accepted_payment_methods?: PaymentMethodCode[];
   services: ServiceItem[];
+}
+
+export interface FeaturedHeroItem {
+  type: 'shop' | 'pro';
+  id: string;
+  slug: string;
+  name: string;
+  city: string;
+  addressLine: string;
+  imageUrl: string | null;
+  ratingAvg: number;
+  ratingCount: number;
+  minPriceCents: number;
+  acceptedPaymentMethods?: PaymentMethodCode[];
 }
 
 export interface ProfessionalCard {
@@ -143,6 +158,7 @@ export interface ProfessionalCard {
   home_base_city: string;
   home_base_lat: number;
   home_base_lng: number;
+  distance_km?: number | null;
   max_radius_km: number;
   travel_fee_cents: number;
   min_advance_minutes: number;

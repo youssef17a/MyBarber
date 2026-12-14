@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair, MessageSquare } from 'lucide-react';
+import { ArrowLeft, MapPin, Phone, Mail, Star, Clock, Armchair, MessageSquare, Navigation } from 'lucide-react';
 import { apiFetch, formatEur, safeImageUrl } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { ChatLaunchTarget, PaymentMethodCode, PortfolioItem, ReviewItem, ServiceItem } from '../types';
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
+import { InteractiveMap } from './InteractiveMap';
 
 interface ShopDetailViewProps {
   slug: string;
@@ -33,6 +34,8 @@ interface ShopDetailPayload {
     address_line: string;
     city: string;
     postal_code: string;
+    latitude: number;
+    longitude: number;
     opening_hours_json: string;
   }>;
   seats: Array<{ id: string; branch_id: string; code: string; name: string }>;
@@ -226,6 +229,47 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
           </div>
         </div>
       </div>
+
+      {/* Interactive Branch Location Map */}
+      {activeBranch && Number.isFinite(activeBranch.latitude) && Number.isFinite(activeBranch.longitude) && (
+        <div className="bg-white border border-[#E6E5E1] rounded-xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#121316]">
+                Ubicación · {activeBranch.name}
+              </h2>
+              <p className="text-xs text-[#525866]">
+                {activeBranch.address_line}, {activeBranch.postal_code} {activeBranch.city}
+              </p>
+            </div>
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${activeBranch.latitude},${activeBranch.longitude}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30]"
+            >
+              <Navigation className="w-3.5 h-3.5" /> Cómo llegar en Google Maps
+            </a>
+          </div>
+          <InteractiveMap
+            markers={branches.map((br) => ({
+              id: br.id,
+              kind: 'branch' as const,
+              title: `${shop.name} · ${br.name}`,
+              subtitle: `${br.address_line}, ${br.city}`,
+              city: br.city,
+              lat: Number(br.latitude),
+              lng: Number(br.longitude),
+              ratingAvg: shop.rating_avg,
+              ratingCount: shop.rating_count,
+            }))}
+            selectedId={activeBranch.id}
+            onSelectMarker={(m) => setSelectedBranchId(m.id)}
+            heightClassName="h-[280px] sm:h-[320px]"
+            defaultZoom={15}
+          />
+        </div>
+      )}
 
       {/* Services & Team Grid */}
       <div className="grid lg:grid-cols-12 gap-8">

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { APIProvider } from '@vis.gl/react-google-maps';
 import { AuthUser, ChatLaunchTarget, LegalDocType } from './types';
 import { AppRoute, Navbar } from './components/Navbar';
 import { AuthModal } from './components/AuthModal';
@@ -15,21 +16,32 @@ import { apiFetch } from './lib/api';
 import { useI18n } from './lib/i18n';
 
 export default function App() {
-  const { t, isRtl } = useI18n();
+  const { t, lang, isRtl } = useI18n();
   const [route, setRoute] = useState<AppRoute>({ view: 'home' });
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
+  const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register' | null>(null);
+  const [authInitialRole, setAuthInitialRole] = useState<'client' | 'independent_pro' | 'barbershop_admin' | null>(null);
   const [bookingTarget, setBookingTarget] = useState<BookingTarget | null>(null);
   const [pendingChatTarget, setPendingChatTarget] = useState<ChatLaunchTarget | null>(null);
   const [requestedSection, setRequestedSection] = useState<string | null>(null);
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [cookieSettingsOpen, setCookieSettingsOpen] = useState(false);
+  const [gmpQuotaExceeded, setGmpQuotaExceeded] = useState(false);
   const [inviteToken, setInviteToken] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     const tok = new URLSearchParams(window.location.search).get('invite');
     return tok && tok.trim() ? tok.trim() : null;
   });
+
+  const googleMapsApiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
+
+  useEffect(() => {
+    const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+  }, []);
 
   useEffect(() => {
     if (inviteToken) {
@@ -70,8 +82,25 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  return (
+  const appContent = (
     <div dir={isRtl ? 'rtl' : 'ltr'} className="min-h-screen flex flex-col bg-[#F8F8F7] text-[#121316]">
+      {gmpQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
       <Navbar
         route={route}
         onNavigate={(r) => {
@@ -79,7 +108,11 @@ export default function App() {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         user={user}
-        onOpenAuth={() => setAuthOpen(true)}
+        onOpenAuth={() => {
+          setAuthInitialMode(null);
+          setAuthInitialRole(null);
+          setAuthOpen(true);
+        }}
         unreadChatCount={unreadChatCount}
         onOpenMessages={() => {
           setRequestedSection('messages');
@@ -96,7 +129,16 @@ export default function App() {
             user={user}
             onNavigate={setRoute}
             onBook={setBookingTarget}
-            onRequireAuth={() => setAuthOpen(true)}
+            onRequireAuth={() => {
+              setAuthInitialMode(null);
+              setAuthInitialRole(null);
+              setAuthOpen(true);
+            }}
+            onOpenBusinessRegister={(role) => {
+              setAuthInitialMode('register');
+              setAuthInitialRole(role);
+              setAuthOpen(true);
+            }}
           />
         )}
 
@@ -193,12 +235,20 @@ export default function App() {
       <AuthModal
         isOpen={authOpen}
         inviteToken={inviteToken}
+        initialMode={authInitialMode}
+        initialRole={authInitialRole}
         onClearInvite={() => setInviteToken(null)}
-        onClose={() => setAuthOpen(false)}
+        onClose={() => {
+          setAuthOpen(false);
+          setAuthInitialMode(null);
+          setAuthInitialRole(null);
+        }}
         onOpenLegal={setLegalDoc}
         onSuccess={(u) => {
           setUser(u);
           setInviteToken(null);
+          setAuthInitialMode(null);
+          setAuthInitialRole(null);
           if (pendingChatTarget) {
             setRequestedSection('messages');
             setRoute({ view: 'dashboard' });
@@ -224,5 +274,20 @@ export default function App() {
         onOpenLegal={setLegalDoc}
       />
     </div>
+  );
+
+  if (!googleMapsApiKey) {
+    return appContent;
+  }
+
+  return (
+    <APIProvider
+      apiKey={googleMapsApiKey}
+      language={lang}
+      region="ES"
+      libraries={['marker']}
+    >
+      {appContent}
+    </APIProvider>
   );
 }

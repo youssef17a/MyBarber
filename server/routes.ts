@@ -42,8 +42,12 @@ import {
 } from './mfa.ts';
 import {
   calculateHomeServiceQuote,
+  calculateHomeServiceQuoteAsync,
   expireStaleBookingLocks,
+  geocodeAddressWithFallback,
   getAvailableSlots,
+  haversineKm,
+  repairMisplacedDefaultCoords,
 } from './availability.ts';
 import { buildOpenApiSpec } from './openapi.ts';
 import { broadcastToUsers, getOnlineUserIds } from './chatWs.ts';
@@ -143,7 +147,7 @@ function getPlatformConfig(): Record<string, string> {
     default_timezone: 'Europe/Madrid',
     storage_driver: 'local',
     reservation_hold_minutes: '15',
-    map_provider: 'openstreetmap_leaflet',
+    map_provider: 'google_maps',
     legal_controller_name: 'MYBARBER',
     legal_tax_id: '',
     legal_address: 'España',
@@ -659,6 +663,7 @@ function timingSafePasscodeMatch(input: string, expected: string): boolean {
 
 export function createApiRouter() {
   const router = express.Router();
+  repairMisplacedDefaultCoords();
 
   // ---------------- HEALTH & OPENAPI ----------------
   router.get('/health', (_req, res) => {
@@ -1106,6 +1111,19 @@ export function createApiRouter() {
     const marketingOptIn = Boolean(pending.marketing_consent);
     let createdShopName = '';
 
+    // Geocode outside SQLite transaction so async HTTP never locks the DB
+    let resolvedLat = 40.4168;
+    let resolvedLng = -3.7038;
+    if (pending.role === 'barbershop_admin' || pending.role === 'independent_pro') {
+      const geo = await geocodeAddressWithFallback({
+        addressLine: pending.role === 'barbershop_admin' ? pending.address_line : undefined,
+        city: pending.city || 'Madrid',
+        postalCode: pending.role === 'barbershop_admin' ? pending.postal_code : undefined,
+      });
+      resolvedLat = geo.lat;
+      resolvedLng = geo.lng;
+    }
+
     try {
       db.exec('BEGIN IMMEDIATE');
       db.prepare(
@@ -1186,8 +1204,18 @@ export function createApiRouter() {
         });
         db.prepare(
           `INSERT INTO branches (id, barbershop_id, name, address_line, city, postal_code, latitude, longitude, phone, opening_hours_json, is_primary)
-           VALUES (?, ?, 'Sede Principal', ?, ?, ?, 40.4168, -3.7038, ?, ?, 1)`
-        ).run(branchId, shopId, pending.address_line || 'Calle Principal, 1', pending.city || 'Madrid', pending.postal_code || '28001', pending.phone || '', hours);
+           VALUES (?, ?, 'Sede Principal', ?, ?, ?, ?, ?, ?, ?, 1)`
+        ).run(
+          branchId,
+          shopId,
+          pending.address_line || 'Calle Principal, 1',
+          pending.city || 'Madrid',
+          pending.postal_code || '28001',
+          resolvedLat,
+          resolvedLng,
+          pending.phone || '',
+          hours
+        );
       } else if (pending.role === 'independent_pro') {
         const proId = `pro_${crypto.randomUUID()}`;
         const slug =
@@ -1201,8 +1229,8 @@ export function createApiRouter() {
           '-' +
           crypto.randomBytes(2).toString('hex');
         db.prepare(
-          `INSERT INTO professionals (id, user_id, slug, display_name, bio, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, accepted_payment_methods_json, approval_status, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, '["Español"]', 'home', 1, 0, 1, ?, '["cash","card","bizum"]', ?, ?)`
+          `INSERT INTO professionals (id, user_id, slug, display_name, bio, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, home_base_lat, home_base_lng, accepted_payment_methods_json, approval_status, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, '["Español"]', 'home', 1, 0, 1, ?, ?, ?, '["cash","card","bizum"]', ?, ?)`
         ).run(
           proId,
           userId,
@@ -1211,6 +1239,8 @@ export function createApiRouter() {
           'Profesional independiente de peluquería y barbería a domicilio.',
           pending.specialties_json || '["Degradados","Barba"]',
           pending.city || 'Madrid',
+          resolvedLat,
+          resolvedLng,
           approvalStatus,
           now
         );
@@ -2007,6 +2037,9 @@ export function createApiRouter() {
     const minRating = Number(req.query.min_rating || 0);
     const maxPriceEur = Number(req.query.max_price || 0);
     const availableWithin = Number(req.query.available_within || 0); // 30, 60, 120 mins
+    const rawLat = req.query.lat !== undefined ? Number(req.query.lat) : NaN;
+    const rawLng = req.query.lng !== undefined ? Number(req.query.lng) : NaN;
+    const hasUserCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng) && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180;
 
     const shopsRaw = db
       .prepare(
@@ -2034,33 +2067,180 @@ export function createApiRouter() {
     const servicesAll = db.prepare(`SELECT * FROM services WHERE is_active = 1`).all() as Array<Record<string, unknown>>;
     const todayStr = getLocalDateStr();
 
-    const barbershops = shopsRaw
-      .map((s) => {
-        const shopSvcs = servicesAll.filter((sv) => sv.barbershop_id === s.id);
-        const minCents = shopSvcs.length ? Math.min(...shopSvcs.map((x) => Number(x.price_cents))) : 2000;
-        const branchCount = (
-          db.prepare('SELECT COUNT(*) as c FROM branches WHERE barbershop_id = ?').get(String(s.id)) as { c: number }
-        ).c;
-        const proCount = (
-          db.prepare("SELECT COUNT(*) as c FROM employees WHERE barbershop_id = ? AND status = 'active'").get(String(s.id)) as {
-            c: number;
+    const mappedShops = shopsRaw.map((s) => {
+      const shopSvcs = servicesAll.filter((sv) => sv.barbershop_id === s.id);
+      const minCents = shopSvcs.length ? Math.min(...shopSvcs.map((x) => Number(x.price_cents))) : 2000;
+      const branchCount = (
+        db.prepare('SELECT COUNT(*) as c FROM branches WHERE barbershop_id = ?').get(String(s.id)) as { c: number }
+      ).c;
+      const proCount = (
+        db.prepare("SELECT COUNT(*) as c FROM employees WHERE barbershop_id = ? AND status = 'active'").get(String(s.id)) as {
+          c: number;
+        }
+      ).c;
+      const lat = Number(s.latitude || 40.4168);
+      const lng = Number(s.longitude || -3.7038);
+      const distanceKm = hasUserCoords ? haversineKm(rawLat, rawLng, lat, lng) : null;
+      return {
+        ...s,
+        latitude: lat,
+        longitude: lng,
+        city: String(s.city || 'Madrid'),
+        address_line: String(s.address_line || ''),
+        postal_code: String(s.postal_code || ''),
+        distance_km: distanceKm,
+        accepted_payment_methods: parseAcceptedMethods(s.accepted_payment_methods_json),
+        min_price_cents: minCents,
+        branch_count: branchCount,
+        pro_count: proCount,
+        services: shopSvcs,
+      } as unknown as Record<string, unknown> & {
+        id: string;
+        slug: string;
+        name: string;
+        city: string;
+        address_line: string;
+        cover_url: string | null;
+        logo_url: string | null;
+        rating_avg: number;
+        rating_count: number;
+        latitude: number;
+        longitude: number;
+        distance_km: number | null;
+        accepted_payment_methods: PaymentMethodCode[];
+        min_price_cents: number;
+        branch_count: number;
+        pro_count: number;
+        services: Record<string, unknown>[];
+      };
+    });
+
+    const mappedPros = prosRaw.map((p) => {
+      const proSvcs = servicesAll.filter(
+        (sv) => sv.professional_id === p.id || (p.barbershop_id && sv.barbershop_id === p.barbershop_id)
+      );
+      const minCents = proSvcs.length ? Math.min(...proSvcs.map((x) => Number(x.price_cents))) : 2500;
+      const specs = JSON.parse(String(p.specialties_json || '[]')) as string[];
+      const badges = JSON.parse(String(p.badges_json || '[]')) as string[];
+      const zones = JSON.parse(String(p.coverage_zones_json || '[]')) as string[];
+
+      let nextSlotLabel: string | null = null;
+      let availableInWindow = false;
+      if (proSvcs.length > 0) {
+        const slots = getAvailableSlots({
+          professionalId: String(p.id),
+          serviceId: String(proSvcs[0].id),
+          dateStr: todayStr,
+          modality: p.work_mode === 'home' ? 'home' : 'shop',
+          branchId: (p.branch_id as string | null) || null,
+        });
+        if (slots.length > 0) {
+          nextSlotLabel = `Hoy ${slots[0].label}`;
+          if (availableWithin > 0) {
+            const diffMin = (new Date(slots[0].startIso).getTime() - Date.now()) / 60000;
+            availableInWindow = diffMin >= 0 && diffMin <= availableWithin;
           }
-        ).c;
-        return {
-          ...s,
-          accepted_payment_methods: parseAcceptedMethods(s.accepted_payment_methods_json),
-          min_price_cents: minCents,
-          branch_count: branchCount,
-          pro_count: proCount,
-          services: shopSvcs,
-        } as Record<string, unknown> & {
-          accepted_payment_methods: PaymentMethodCode[];
-          min_price_cents: number;
-          branch_count: number;
-          pro_count: number;
-          services: Record<string, unknown>[];
-        };
-      })
+        }
+      }
+
+      const lat = Number(p.home_base_lat || 40.4168);
+      const lng = Number(p.home_base_lng || -3.7038);
+      const distanceKm = hasUserCoords ? haversineKm(rawLat, rawLng, lat, lng) : null;
+
+      return {
+        ...p,
+        home_base_lat: lat,
+        home_base_lng: lng,
+        distance_km: distanceKm,
+        specialties: specs,
+        badges,
+        coverage_zones: zones,
+        accepted_payment_methods: parseAcceptedMethods(p.accepted_payment_methods_json),
+        min_price_cents: minCents,
+        services: proSvcs,
+        next_slot_label: nextSlotLabel,
+        available_in_window: availableInWindow,
+      } as unknown as Record<string, unknown> & {
+        id: string;
+        slug: string;
+        display_name: string;
+        avatar_url: string | null;
+        home_service_enabled: number;
+        home_base_city: string;
+        home_base_lat: number;
+        home_base_lng: number;
+        max_radius_km: number;
+        rating_avg: number;
+        rating_count: number;
+        completed_services_count: number;
+        distance_km: number | null;
+        specialties: string[];
+        badges: string[];
+        coverage_zones: string[];
+        accepted_payment_methods: PaymentMethodCode[];
+        min_price_cents: number;
+        services: Record<string, unknown>[];
+        next_slot_label: string | null;
+        available_in_window: boolean;
+      };
+    });
+
+    // Dynamic city list derived from actual active shops & home pros
+    const citySet = new Set<string>();
+    for (const s of mappedShops) {
+      if (s.city && s.city.trim()) citySet.add(s.city.trim());
+    }
+    for (const p of mappedPros) {
+      if (p.home_service_enabled && p.home_base_city && String(p.home_base_city).trim()) {
+        citySet.add(String(p.home_base_city).trim());
+      }
+    }
+    const availableCities = Array.from(citySet).sort((a, b) => a.localeCompare(b, 'es'));
+
+    // Unfiltered global top-rated barbershop (or top home pro fallback) for Home Hero
+    const topShop = [...mappedShops].sort(
+      (a, b) => Number(b.rating_avg || 0) - Number(a.rating_avg || 0) || Number(b.rating_count || 0) - Number(a.rating_count || 0)
+    )[0];
+    const topHomePro = [...mappedPros]
+      .filter((p) => Boolean(p.home_service_enabled))
+      .sort(
+        (a, b) =>
+          Number(b.rating_avg || 0) - Number(a.rating_avg || 0) ||
+          Number(b.rating_count || 0) - Number(a.rating_count || 0) ||
+          Number(b.completed_services_count || 0) - Number(a.completed_services_count || 0)
+      )[0];
+
+    const featuredHero = topShop
+      ? {
+          type: 'shop' as const,
+          id: topShop.id,
+          slug: topShop.slug,
+          name: topShop.name,
+          city: topShop.city,
+          addressLine: topShop.address_line,
+          imageUrl: topShop.cover_url || topShop.logo_url || null,
+          ratingAvg: Number(topShop.rating_avg || 0),
+          ratingCount: Number(topShop.rating_count || 0),
+          minPriceCents: topShop.min_price_cents,
+          acceptedPaymentMethods: topShop.accepted_payment_methods,
+        }
+      : topHomePro
+      ? {
+          type: 'pro' as const,
+          id: topHomePro.id,
+          slug: topHomePro.slug,
+          name: topHomePro.display_name,
+          city: String(topHomePro.home_base_city || ''),
+          addressLine: `Radio ${topHomePro.max_radius_km} km a domicilio`,
+          imageUrl: topHomePro.avatar_url || null,
+          ratingAvg: Number(topHomePro.rating_avg || 0),
+          ratingCount: Number(topHomePro.rating_count || 0),
+          minPriceCents: topHomePro.min_price_cents,
+          acceptedPaymentMethods: topHomePro.accepted_payment_methods,
+        }
+      : null;
+
+    const barbershops = mappedShops
       .filter((s) => {
         if (modality === 'home') return false;
         if (city !== 'all' && String(s.city || '').toLowerCase() !== city.toLowerCase()) return false;
@@ -2071,58 +2251,15 @@ export function createApiRouter() {
           if (!hay.includes(q)) return false;
         }
         return true;
+      })
+      .sort((a, b) => {
+        if (hasUserCoords && a.distance_km !== null && b.distance_km !== null) {
+          return a.distance_km - b.distance_km;
+        }
+        return Number(b.rating_avg || 0) - Number(a.rating_avg || 0) || Number(b.rating_count || 0) - Number(a.rating_count || 0);
       });
 
-    const professionals = prosRaw
-      .map((p) => {
-        const proSvcs = servicesAll.filter(
-          (sv) => sv.professional_id === p.id || (p.barbershop_id && sv.barbershop_id === p.barbershop_id)
-        );
-        const minCents = proSvcs.length ? Math.min(...proSvcs.map((x) => Number(x.price_cents))) : 2500;
-        const specs = JSON.parse(String(p.specialties_json || '[]')) as string[];
-        const badges = JSON.parse(String(p.badges_json || '[]')) as string[];
-        const zones = JSON.parse(String(p.coverage_zones_json || '[]')) as string[];
-
-        let nextSlotLabel: string | null = null;
-        let availableInWindow = false;
-        if (proSvcs.length > 0) {
-          const slots = getAvailableSlots({
-            professionalId: String(p.id),
-            serviceId: String(proSvcs[0].id),
-            dateStr: todayStr,
-            modality: p.work_mode === 'home' ? 'home' : 'shop',
-            branchId: (p.branch_id as string | null) || null,
-          });
-          if (slots.length > 0) {
-            nextSlotLabel = `Hoy ${slots[0].label}`;
-            if (availableWithin > 0) {
-              const diffMin = (new Date(slots[0].startIso).getTime() - Date.now()) / 60000;
-              availableInWindow = diffMin >= 0 && diffMin <= availableWithin;
-            }
-          }
-        }
-
-        return {
-          ...p,
-          specialties: specs,
-          badges,
-          coverage_zones: zones,
-          accepted_payment_methods: parseAcceptedMethods(p.accepted_payment_methods_json),
-          min_price_cents: minCents,
-          services: proSvcs,
-          next_slot_label: nextSlotLabel,
-          available_in_window: availableInWindow,
-        } as Record<string, unknown> & {
-          specialties: string[];
-          badges: string[];
-          coverage_zones: string[];
-          accepted_payment_methods: PaymentMethodCode[];
-          min_price_cents: number;
-          services: Record<string, unknown>[];
-          next_slot_label: string | null;
-          available_in_window: boolean;
-        };
-      })
+    const professionals = mappedPros
       .filter((p) => {
         if (!p.home_service_enabled) return false;
         if (modality === 'shop') return false;
@@ -2136,6 +2273,12 @@ export function createApiRouter() {
           if (!hay.includes(q)) return false;
         }
         return true;
+      })
+      .sort((a, b) => {
+        if (hasUserCoords && a.distance_km !== null && b.distance_km !== null) {
+          return a.distance_km - b.distance_km;
+        }
+        return Number(b.rating_avg || 0) - Number(a.rating_avg || 0) || Number(b.rating_count || 0) - Number(a.rating_count || 0);
       });
 
     const promotions = db
@@ -2144,6 +2287,8 @@ export function createApiRouter() {
 
     res.json({
       serverDomain: SERVER_DOMAIN,
+      availableCities,
+      featuredHero,
       barbershops,
       professionals,
       promotions,
@@ -2223,7 +2368,7 @@ export function createApiRouter() {
     };
     const affiliations = db
       .prepare(
-        `SELECT b.id as barbershop_id, b.slug, b.name, b.accepted_payment_methods_json, br.id as branch_id, br.name as branch_name, br.city, br.address_line, e.role_title
+        `SELECT b.id as barbershop_id, b.slug, b.name, b.accepted_payment_methods_json, br.id as branch_id, br.name as branch_name, br.city, br.address_line, br.latitude, br.longitude, e.role_title
          FROM employees e
          JOIN barbershops b ON b.id = e.barbershop_id
          JOIN branches br ON br.id = e.branch_id
@@ -2410,8 +2555,30 @@ export function createApiRouter() {
     res.status(201).json({ ok: true, message: 'Denuncia enviada al equipo de moderación.' });
   });
 
-  // ---------------- AVAILABILITY & BOOKING ENGINE ----------------
-  router.post('/availability/home-quote', (req, res) => {
+  // ---------------- GEOCODING PROXY & AVAILABILITY ENGINE ----------------
+  router.post('/geocode', async (req, res) => {
+    if (!checkAuthRateLimit(`geocode:${req.ip}`, 40, 10 * 60 * 1000)) {
+      res.status(429).json({ error: 'Límite temporal de búsquedas de dirección alcanzado.' });
+      return;
+    }
+    const { addressLine, city, postalCode } = req.body as {
+      addressLine?: string;
+      city?: string;
+      postalCode?: string;
+    };
+    if (!addressLine?.trim() && !city?.trim()) {
+      res.status(400).json({ error: 'Indica al menos una dirección o ciudad para localizar.' });
+      return;
+    }
+    const geo = await geocodeAddressWithFallback({
+      addressLine: addressLine?.trim(),
+      city: city?.trim(),
+      postalCode: postalCode?.trim(),
+    });
+    res.json(geo);
+  });
+
+  router.post('/availability/home-quote', async (req, res) => {
     const { professionalId, address, lat, lng } = req.body as {
       professionalId?: string;
       address?: string;
@@ -2422,7 +2589,7 @@ export function createApiRouter() {
       res.status(400).json({ error: 'Indica profesional y dirección de servicio.' });
       return;
     }
-    res.json(calculateHomeServiceQuote(professionalId, address, lat, lng));
+    res.json(await calculateHomeServiceQuoteAsync(professionalId, address, lat, lng));
   });
 
   router.get('/availability/slots', (req, res) => {
@@ -3577,9 +3744,9 @@ export function createApiRouter() {
     });
   });
 
-  router.patch('/pro/profile', requireAuth, requireRoles('barber', 'independent_pro'), (req: AuthRequest, res) => {
-    const pro = db.prepare('SELECT id FROM professionals WHERE user_id = ?').get(req.session!.uid) as
-      | { id: string }
+  router.patch('/pro/profile', requireAuth, requireRoles('barber', 'independent_pro'), async (req: AuthRequest, res) => {
+    const pro = db.prepare('SELECT id, home_base_city FROM professionals WHERE user_id = ?').get(req.session!.uid) as
+      | { id: string; home_base_city: string }
       | undefined;
     if (!pro) {
       res.status(404).json({ error: 'Perfil no encontrado.' });
@@ -3592,6 +3759,8 @@ export function createApiRouter() {
       specialties,
       homeServiceEnabled,
       homeBaseCity,
+      homeBaseLat,
+      homeBaseLng,
       maxRadiusKm,
       travelFeeCents,
       minAdvanceMinutes,
@@ -3607,6 +3776,16 @@ export function createApiRouter() {
         return;
       }
       nextAcceptedMethodsJson = JSON.stringify(normalized);
+    }
+
+    let nextLat: number | null =
+      typeof homeBaseLat === 'number' && Number.isFinite(homeBaseLat) && Math.abs(homeBaseLat) <= 90 ? homeBaseLat : null;
+    let nextLng: number | null =
+      typeof homeBaseLng === 'number' && Number.isFinite(homeBaseLng) && Math.abs(homeBaseLng) <= 180 ? homeBaseLng : null;
+    if ((nextLat === null || nextLng === null) && typeof homeBaseCity === 'string' && homeBaseCity.trim()) {
+      const geo = await geocodeAddressWithFallback({ city: homeBaseCity.trim() });
+      nextLat = geo.lat;
+      nextLng = geo.lng;
     }
 
     const specJson = Array.isArray(specialties)
@@ -3629,6 +3808,8 @@ export function createApiRouter() {
         specialties_json = COALESCE(?, specialties_json),
         home_service_enabled = COALESCE(?, home_service_enabled),
         home_base_city = COALESCE(?, home_base_city),
+        home_base_lat = COALESCE(?, home_base_lat),
+        home_base_lng = COALESCE(?, home_base_lng),
         max_radius_km = COALESCE(?, max_radius_km),
         travel_fee_cents = COALESCE(?, travel_fee_cents),
         min_advance_minutes = COALESCE(?, min_advance_minutes),
@@ -3642,6 +3823,8 @@ export function createApiRouter() {
       specJson,
       typeof homeServiceEnabled === 'boolean' ? (homeServiceEnabled ? 1 : 0) : null,
       homeBaseCity ? String(homeBaseCity).trim() : null,
+      nextLat,
+      nextLng,
       typeof maxRadiusKm === 'number' && Number.isFinite(maxRadiusKm) ? Math.max(1, Math.round(maxRadiusKm)) : null,
       typeof travelFeeCents === 'number' && Number.isFinite(travelFeeCents) ? Math.max(0, Math.round(travelFeeCents)) : null,
       typeof minAdvanceMinutes === 'number' && Number.isFinite(minAdvanceMinutes) ? Math.max(15, Math.round(minAdvanceMinutes)) : null,
@@ -3649,7 +3832,7 @@ export function createApiRouter() {
       nextAcceptedMethodsJson,
       pro.id
     );
-    res.json({ ok: true });
+    res.json({ ok: true, homeBaseLat: nextLat, homeBaseLng: nextLng });
   });
 
   router.post(
@@ -4095,7 +4278,7 @@ export function createApiRouter() {
     }
   );
 
-  router.post('/shop/branches', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+  router.post('/shop/branches', requireAuth, requireRoles('barbershop_admin'), async (req: AuthRequest, res) => {
     const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
       | { id: string }
       | undefined;
@@ -4103,27 +4286,40 @@ export function createApiRouter() {
       res.status(404).json({ error: 'Barbería no encontrada.' });
       return;
     }
-    const { name, addressLine, city, postalCode, phone } = req.body as {
+    const { name, addressLine, city, postalCode, phone, latitude, longitude } = req.body as {
       name?: string;
       addressLine?: string;
       city?: string;
       postalCode?: string;
       phone?: string;
+      latitude?: number;
+      longitude?: number;
     };
     if (!name || !addressLine || !city) {
       res.status(400).json({ error: 'Nombre, dirección y ciudad obligatorios.' });
       return;
     }
+    let lat = typeof latitude === 'number' && Number.isFinite(latitude) && Math.abs(latitude) <= 90 ? latitude : NaN;
+    let lng = typeof longitude === 'number' && Number.isFinite(longitude) && Math.abs(longitude) <= 180 ? longitude : NaN;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      const geo = await geocodeAddressWithFallback({
+        addressLine: addressLine.trim(),
+        city: city.trim(),
+        postalCode: (postalCode || '').trim(),
+      });
+      lat = geo.lat;
+      lng = geo.lng;
+    }
     const id = `br_${crypto.randomUUID()}`;
     const hours = JSON.stringify({ mon: '09:30-20:30', tue: '09:30-20:30', wed: '09:30-20:30', thu: '09:30-20:30', fri: '09:30-20:30', sat: '10:00-19:00', sun: 'closed' });
     db.prepare(
       `INSERT INTO branches (id, barbershop_id, name, address_line, city, postal_code, latitude, longitude, phone, opening_hours_json)
-       VALUES (?, ?, ?, ?, ?, ?, 40.4168, -3.7038, ?, ?)`
-    ).run(id, shop.id, name.trim(), addressLine.trim(), city.trim(), postalCode || '28001', phone || '', hours);
-    res.status(201).json({ id });
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    ).run(id, shop.id, name.trim(), addressLine.trim(), city.trim(), postalCode || '28001', lat, lng, phone || '', hours);
+    res.status(201).json({ id, latitude: lat, longitude: lng });
   });
 
-  router.patch('/shop/branches/:id', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
+  router.patch('/shop/branches/:id', requireAuth, requireRoles('barbershop_admin'), async (req: AuthRequest, res) => {
     const shop = db.prepare('SELECT id FROM barbershops WHERE owner_user_id = ?').get(req.session!.uid) as
       | { id: string }
       | undefined;
@@ -4131,25 +4327,51 @@ export function createApiRouter() {
       res.status(404).json({ error: 'Barbería no encontrada.' });
       return;
     }
-    const branch = db.prepare('SELECT id FROM branches WHERE id = ? AND barbershop_id = ?').get(req.params.id, shop.id);
+    const branch = db
+      .prepare('SELECT id, address_line, city, postal_code, latitude, longitude FROM branches WHERE id = ? AND barbershop_id = ?')
+      .get(req.params.id, shop.id) as
+      | { id: string; address_line: string; city: string; postal_code: string; latitude: number; longitude: number }
+      | undefined;
     if (!branch) {
       res.status(404).json({ error: 'Sucursal no encontrada.' });
       return;
     }
-    const { name, addressLine, city, postalCode, phone, openingHours } = req.body as {
+    const { name, addressLine, city, postalCode, phone, openingHours, latitude, longitude } = req.body as {
       name?: string;
       addressLine?: string;
       city?: string;
       postalCode?: string;
       phone?: string;
       openingHours?: Record<string, string>;
+      latitude?: number;
+      longitude?: number;
     };
+
+    let nextLat: number | null =
+      typeof latitude === 'number' && Number.isFinite(latitude) && Math.abs(latitude) <= 90 ? latitude : null;
+    let nextLng: number | null =
+      typeof longitude === 'number' && Number.isFinite(longitude) && Math.abs(longitude) <= 180 ? longitude : null;
+
+    if ((nextLat === null || nextLng === null) && (addressLine !== undefined || city !== undefined || postalCode !== undefined)) {
+      const geo = await geocodeAddressWithFallback({
+        addressLine: addressLine !== undefined ? addressLine.trim() : branch.address_line,
+        city: city !== undefined ? city.trim() : branch.city,
+        postalCode: postalCode !== undefined ? postalCode.trim() : branch.postal_code,
+        fallbackLat: branch.latitude,
+        fallbackLng: branch.longitude,
+      });
+      nextLat = geo.lat;
+      nextLng = geo.lng;
+    }
+
     db.prepare(
       `UPDATE branches SET
         name = COALESCE(?, name),
         address_line = COALESCE(?, address_line),
         city = COALESCE(?, city),
         postal_code = COALESCE(?, postal_code),
+        latitude = COALESCE(?, latitude),
+        longitude = COALESCE(?, longitude),
         phone = COALESCE(?, phone),
         opening_hours_json = COALESCE(?, opening_hours_json)
        WHERE id = ? AND barbershop_id = ?`
@@ -4158,12 +4380,14 @@ export function createApiRouter() {
       addressLine ? addressLine.trim() : null,
       city ? city.trim() : null,
       postalCode !== undefined ? postalCode.trim() : null,
+      nextLat,
+      nextLng,
       phone !== undefined ? phone.trim() : null,
       openingHours ? JSON.stringify(openingHours) : null,
       req.params.id,
       shop.id
     );
-    res.json({ ok: true });
+    res.json({ ok: true, latitude: nextLat ?? branch.latitude, longitude: nextLng ?? branch.longitude });
   });
 
   router.post('/shop/seats', requireAuth, requireRoles('barbershop_admin'), (req: AuthRequest, res) => {
@@ -4332,11 +4556,11 @@ export function createApiRouter() {
 
     const targetBranch =
       (branchId &&
-        (db.prepare('SELECT id, city FROM branches WHERE id = ? AND barbershop_id = ?').get(branchId, shop.id) as
-          | { id: string; city: string }
+        (db.prepare('SELECT id, city, latitude, longitude FROM branches WHERE id = ? AND barbershop_id = ?').get(branchId, shop.id) as
+          | { id: string; city: string; latitude: number; longitude: number }
           | undefined)) ||
-      (db.prepare('SELECT id, city FROM branches WHERE barbershop_id = ? ORDER BY is_primary DESC LIMIT 1').get(shop.id) as
-        | { id: string; city: string }
+      (db.prepare('SELECT id, city, latitude, longitude FROM branches WHERE barbershop_id = ? ORDER BY is_primary DESC LIMIT 1').get(shop.id) as
+        | { id: string; city: string; latitude: number; longitude: number }
         | undefined);
 
     if (!targetBranch) {
@@ -4392,8 +4616,8 @@ export function createApiRouter() {
         proId = `pro_${crypto.randomUUID()}`;
         const slug = `${slugBase || 'barbero'}-${crypto.randomBytes(2).toString('hex')}`;
         db.prepare(
-          `INSERT INTO professionals (id, user_id, slug, display_name, bio, years_experience, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, created_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, '["Español"]', 'shop', 0, 1, 0, ?, ?)`
+          `INSERT INTO professionals (id, user_id, slug, display_name, bio, years_experience, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, home_base_lat, home_base_lng, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, '["Español"]', 'shop', 0, 1, 0, ?, ?, ?, ?)`
         ).run(
           proId,
           userId,
@@ -4403,6 +4627,8 @@ export function createApiRouter() {
           Number(yearsExperience || 3),
           JSON.stringify(specList),
           targetBranch.city,
+          targetBranch.latitude ?? 40.4168,
+          targetBranch.longitude ?? -3.7038,
           new Date().toISOString()
         );
         for (let d = 1; d <= 6; d++) {
@@ -5605,6 +5831,12 @@ export function createApiRouter() {
     let createdProId: string | null = null;
     let createdShopName = '';
 
+    const onboardGeo = await geocodeAddressWithFallback({
+      addressLine: accountType === 'barbershop_admin' ? addressLine!.trim() : undefined,
+      city: cleanCity,
+      postalCode: accountType === 'barbershop_admin' ? (postalCode || '').trim() : undefined,
+    });
+
     try {
       db.exec('BEGIN IMMEDIATE');
       db.prepare(
@@ -5654,8 +5886,8 @@ export function createApiRouter() {
         });
         db.prepare(
           `INSERT INTO branches (id, barbershop_id, name, address_line, city, postal_code, latitude, longitude, phone, opening_hours_json, is_primary)
-           VALUES (?, ?, 'Sede Principal', ?, ?, ?, 40.4168, -3.7038, ?, ?, 1)`
-        ).run(branchId, createdShopId, addressLine!.trim(), cleanCity, (postalCode || '28001').trim(), cleanPhone, hours);
+           VALUES (?, ?, 'Sede Principal', ?, ?, ?, ?, ?, ?, ?, 1)`
+        ).run(branchId, createdShopId, addressLine!.trim(), cleanCity, (postalCode || '28001').trim(), onboardGeo.lat, onboardGeo.lng, cleanPhone, hours);
       } else {
         createdProId = `pro_${crypto.randomUUID()}`;
         const slug =
@@ -5668,8 +5900,8 @@ export function createApiRouter() {
           '-' +
           crypto.randomBytes(2).toString('hex');
         db.prepare(
-          `INSERT INTO professionals (id, user_id, slug, display_name, bio, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, accepted_payment_methods_json, approval_status, created_at)
-           VALUES (?, ?, ?, ?, ?, '["Degradados","Barba"]', '["Español"]', 'home', 1, 1, 1, ?, ?, 'approved', ?)`
+          `INSERT INTO professionals (id, user_id, slug, display_name, bio, specialties_json, languages_json, work_mode, is_independent, is_verified, home_service_enabled, home_base_city, home_base_lat, home_base_lng, accepted_payment_methods_json, approval_status, created_at)
+           VALUES (?, ?, ?, ?, ?, '["Degradados","Barba"]', '["Español"]', 'home', 1, 1, 1, ?, ?, ?, ?, 'approved', ?)`
         ).run(
           createdProId,
           userId,
@@ -5677,6 +5909,8 @@ export function createApiRouter() {
           cleanName,
           'Peluquero profesional a domicilio dado de alta en MYBARBER.',
           cleanCity,
+          onboardGeo.lat,
+          onboardGeo.lng,
           methodsJson,
           now
         );

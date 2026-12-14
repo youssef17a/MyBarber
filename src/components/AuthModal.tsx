@@ -8,6 +8,8 @@ import { BrandIcon } from './BrandIcon';
 interface AuthModalProps {
   isOpen: boolean;
   inviteToken?: string | null;
+  initialMode?: 'login' | 'register' | null;
+  initialRole?: 'client' | 'independent_pro' | 'barbershop_admin' | null;
   onClearInvite?: () => void;
   onClose: () => void;
   onOpenLegal?: (doc: LegalDocType) => void;
@@ -31,7 +33,7 @@ interface PendingApprovalNotice {
   emailError: string | null;
 }
 
-export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onOpenLegal, onSuccess }: AuthModalProps) {
+export function AuthModal({ isOpen, inviteToken, initialMode, initialRole, onClearInvite, onClose, onOpenLegal, onSuccess }: AuthModalProps) {
   const { t } = useI18n();
   const [mode, setMode] = useState<'login' | 'register' | 'claim' | 'forgot'>('login');
   const [inviteDetails, setInviteDetails] = useState<InviteDetails | null>(null);
@@ -118,8 +120,12 @@ export function AuthModal({ isOpen, inviteToken, onClearInvite, onClose, onOpenL
         });
     } else {
       setInviteDetails(null);
+      if (initialMode === 'register') {
+        setMode('register');
+        if (initialRole) setRole(initialRole);
+      }
     }
-  }, [isOpen, inviteToken]);
+  }, [isOpen, inviteToken, initialMode, initialRole]);
 
   if (!isOpen) return null;
 

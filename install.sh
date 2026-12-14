@@ -9,7 +9,7 @@ set -Eeuo pipefail
 LOG_FILE="/var/log/mybarber-install.log"
 DOMAIN="mybarber.es"
 ADMIN_DOMAIN="admin.mybarber.es"
-HTTPS_PORT="5687"
+HTTPS_PORT="443"
 ADMIN_EMAIL=""
 APP_NAME="MYBARBER"
 TIMEZONE="Europe/Madrid"
@@ -46,7 +46,7 @@ Opciones:
   --non-interactive      Ejecuta sin preguntas interactivas usando defaults o flags
   --domain <dominio>     Dominio o IP LAN principal (por defecto: mybarber.es)
   --admin-domain <dom>   Dominio del panel admin (por defecto: admin.mybarber.es)
-  --https-port <puerto>  Puerto HTTPS Nginx LAN/WAN (por defecto: 5687)
+  --https-port <puerto>  Puerto HTTPS Nginx LAN/WAN (por defecto: 443)
   --email <correo>       Correo del superadministrador y Certbot
   --timezone <zona>      Zona horaria IANA (por defecto: Europe/Madrid)
   --install-dir <ruta>   Directorio de instalación (por defecto: /opt/mybarber)
@@ -268,8 +268,16 @@ fi
 
 log_msg INFO "Configurando Nginx para $DOMAIN (HTTPS puerto $HTTPS_PORT)..."
 if ! $DRY_RUN; then
-  sed -e "s/mybarber.es/$DOMAIN/g" -e "s/5687/$HTTPS_PORT/g" \
-    "$INSTALL_DIR/deploy/nginx-mybarber.es.conf" > /etc/nginx/sites-available/mybarber.conf
+  if [[ "$HTTPS_PORT" == "443" ]]; then
+    sed -e "s/mybarber.es/$DOMAIN/g" \
+      "$INSTALL_DIR/deploy/nginx-mybarber.es.conf" > /etc/nginx/sites-available/mybarber.conf
+  else
+    sed -e "s/mybarber.es/$DOMAIN/g" \
+      -e "s/listen 443 ssl/listen $HTTPS_PORT ssl/g" \
+      -e "s/listen \[::\]:443 ssl/listen [::]:$HTTPS_PORT ssl/g" \
+      -e 's|return 301 https://\$host\$request_uri;|return 301 https://\$host:'"$HTTPS_PORT"'\$request_uri;|g' \
+      "$INSTALL_DIR/deploy/nginx-mybarber.es.conf" > /etc/nginx/sites-available/mybarber.conf
+  fi
 
   # Si aún no existe certificado Let's Encrypt, generar certificado autofirmado SAN para LAN/HTTPS inmediato
   CERT_FULL="/etc/letsencrypt/live/$DOMAIN/fullchain.pem"

@@ -4,8 +4,12 @@ set -Eeuo pipefail
 cd "$(dirname "$0")"
 
 SERVER_HOST="${SERVER_DOMAIN:-mybarber.es}"
-PORT="${HTTPS_PORT:-5687}"
-API_URL="${API_BASE_URL:-https://${SERVER_HOST}:${PORT}/api/v1}"
+PORT="${HTTPS_PORT:-443}"
+if [[ "$PORT" == "443" ]]; then
+  API_URL="${API_BASE_URL:-https://${SERVER_HOST}/api/v1}"
+else
+  API_URL="${API_BASE_URL:-https://${SERVER_HOST}:${PORT}/api/v1}"
+fi
 
 if ! command -v flutter >/dev/null 2>&1; then
   echo "Error: Flutter SDK no está instalado en este equipo." >&2

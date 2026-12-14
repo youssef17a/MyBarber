@@ -160,8 +160,8 @@ export function WorkspaceDashboard({
   const [obSubmitting, setObSubmitting] = useState(false);
   const [approvalBusyId, setApprovalBusyId] = useState<string | null>(null);
   const [cfgDomain, setCfgDomain] = useState(SERVER_DOMAIN);
-  const [cfgHttpsPort, setCfgHttpsPort] = useState('5687');
-  const [cfgAppUrl, setCfgAppUrl] = useState(`https://${SERVER_DOMAIN}:5687`);
+  const [cfgHttpsPort, setCfgHttpsPort] = useState('443');
+  const [cfgAppUrl, setCfgAppUrl] = useState(`https://${SERVER_DOMAIN}`);
   const [cfgAdminDomain, setCfgAdminDomain] = useState(`admin.${SERVER_DOMAIN}`);
   const [cfgAdminEmail, setCfgAdminEmail] = useState('');
   const [cfgTimezone, setCfgTimezone] = useState('Europe/Madrid');
@@ -226,7 +226,7 @@ export function WorkspaceDashboard({
         setSmtpFromName(saRes.smtp?.from_name || 'MYBARBER');
         if (saRes.platformSettings) {
           const dom = saRes.platformSettings.server_domain || SERVER_DOMAIN;
-          const port = saRes.platformSettings.public_https_port || '5687';
+          const port = saRes.platformSettings.public_https_port || '443';
           setCfgDomain(dom);
           setCfgHttpsPort(port);
           setCfgAppUrl(saRes.platformSettings.app_url || `https://${dom}${port === '443' ? '' : `:${port}`}`);
@@ -514,7 +514,7 @@ export function WorkspaceDashboard({
             </p>
             {user.role === 'superadmin' && (
               <span className="text-xs font-mono-num text-[#525866]">
-                {cfgDomain || SERVER_DOMAIN}:{cfgHttpsPort || '5687'}
+                {cfgDomain || SERVER_DOMAIN}{cfgHttpsPort && cfgHttpsPort !== '443' ? `:${cfgHttpsPort}` : ' (443)'}
               </span>
             )}
           </div>
@@ -1191,7 +1191,7 @@ export function WorkspaceDashboard({
 
           {section === 'super_smtp' && superData && (() => {
             const activeHost = (cfgDomain || SERVER_DOMAIN).trim();
-            const activePort = (cfgHttpsPort || '5687').trim();
+            const activePort = (cfgHttpsPort || '443').trim();
             const baseOrigin = `https://${activeHost}${activePort === '443' ? '' : `:${activePort}`}`;
             const ubuntuInstallCmd = `sudo ./install.sh --domain ${activeHost} --https-port ${activePort} --email ${cfgAdminEmail.trim() || `admin@${activeHost}`}`;
             const ubuntuStatusCmd = 'sudo /opt/mybarber/deploy/status.sh';
@@ -1200,20 +1200,20 @@ export function WorkspaceDashboard({
 
             return (
             <div className="space-y-6">
-              {/* 1. Red LAN, Puerto HTTPS 5687 y Nota WAN Externa */}
+              {/* 1. Red LAN/WAN, Puerto HTTPS 443 */}
               <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div>
                     <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">
                       <Server className="w-4 h-4 text-[#9A6B2F]" />
-                      Centro Unificado de Servidor, Red LAN ({activePort}) y Endpoints
+                      Centro Unificado de Servidor, Red LAN/WAN ({activePort}) y Endpoints
                     </h2>
                     <p className="text-xs text-[#525866] mt-0.5">
-                      Todo lo necesario para configurar el dominio, red local HTTPS, despliegue Ubuntu, APK móvil, SMTP y API REST en un solo apartado.
+                      Todo lo necesario para configurar el dominio, red local/externa HTTPS, despliegue Ubuntu, APK móvil, SMTP y API REST en un solo apartado.
                     </p>
                   </div>
                   <span className="px-2.5 py-1 bg-[#FAF7F2] border border-[#E8DFD1] text-[#9A6B2F] text-[11px] font-mono-num font-semibold rounded-md">
-                    Nginx HTTPS LAN :{activePort} → Node :3000
+                    Nginx HTTPS WAN/LAN :{activePort} → Node :3000
                   </span>
                 </div>
 
@@ -1237,18 +1237,18 @@ export function WorkspaceDashboard({
                 </div>
 
                 <div className="p-3.5 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg text-xs text-[#525866]">
-                  <span className="font-semibold text-[#121316]">Puerto WAN / NAT del router (gestión externa):</span>{' '}
-                  el servidor escucha en el puerto HTTPS LAN <span className="font-mono-num font-semibold text-[#121316]">{activePort}</span> (UFW y Nginx ya quedan preparados para esa entrada). El reenvío de puerto WAN en tu router queda a tu cargo externamente.
+                  <span className="font-semibold text-[#121316]">Puerto WAN y LAN ({activePort}):</span>{' '}
+                  el servidor Nginx escucha HTTPS en el puerto <span className="font-mono-num font-semibold text-[#121316]">{activePort}</span> tanto en LAN como para el reenvío WAN del router hacia <span className="font-mono-num">127.0.0.1:3000</span>.
                 </div>
               </div>
 
-              {/* 2. Variables de Plataforma, Puerto HTTPS LAN y Dominio */}
+              {/* 2. Variables de Plataforma, Puerto HTTPS WAN/LAN y Dominio */}
               <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <h2 className="font-display font-semibold text-[#121316]">Variables de Plataforma, Dominio y Puerto LAN</h2>
+                    <h2 className="font-display font-semibold text-[#121316]">Variables de Plataforma, Dominio y Puerto WAN/LAN</h2>
                     <p className="text-xs text-[#525866]">
-                      Configura host, puerto HTTPS LAN ({activePort}), zona horaria, almacenamiento y tiempos de bloqueo directamente desde el panel.
+                      Configura host, puerto HTTPS WAN/LAN ({activePort}), zona horaria, almacenamiento y tiempos de bloqueo directamente desde el panel.
                     </p>
                   </div>
                   <button
@@ -1266,12 +1266,12 @@ export function WorkspaceDashboard({
                     <input type="text" value={cfgDomain} onChange={(e) => setCfgDomain(e.target.value)} placeholder="mybarber.es" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
-                    <label className="block text-xs text-[#525866] mb-1">Puerto HTTPS LAN (PUBLIC_HTTPS_PORT)</label>
-                    <input type="number" min={1} max={65535} value={cfgHttpsPort} onChange={(e) => setCfgHttpsPort(e.target.value)} placeholder="5687" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
+                    <label className="block text-xs text-[#525866] mb-1">Puerto HTTPS WAN/LAN (PUBLIC_HTTPS_PORT)</label>
+                    <input type="number" min={1} max={65535} value={cfgHttpsPort} onChange={(e) => setCfgHttpsPort(e.target.value)} placeholder="443" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">URL pública (APP_URL)</label>
-                    <input type="url" value={cfgAppUrl} onChange={(e) => setCfgAppUrl(e.target.value)} placeholder="https://mybarber.es:5687" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
+                    <input type="url" value={cfgAppUrl} onChange={(e) => setCfgAppUrl(e.target.value)} placeholder="https://mybarber.es" className="w-full px-3 py-2 text-sm border border-[#D8D7D2] rounded-lg" />
                   </div>
                   <div>
                     <label className="block text-xs text-[#525866] mb-1">Dominio admin (ADMIN_DOMAIN)</label>
@@ -1346,7 +1346,7 @@ export function WorkspaceDashboard({
                           method: 'PUT',
                           body: JSON.stringify({
                             serverDomain: cfgDomain,
-                            publicHttpsPort: Number(cfgHttpsPort) || 5687,
+                            publicHttpsPort: Number(cfgHttpsPort) || 443,
                             appUrl: cfgAppUrl,
                             adminDomain: cfgAdminDomain,
                             adminEmail: cfgAdminEmail,

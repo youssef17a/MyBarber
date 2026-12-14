@@ -561,6 +561,7 @@ export function initDatabase(): void {
 
   const setPlatformDefault = db.prepare('INSERT OR IGNORE INTO platform_settings (key, value) VALUES (?, ?)');
   setPlatformDefault.run('server_domain', process.env.SERVER_DOMAIN || 'mybarber.es');
+  setPlatformDefault.run('public_https_port', process.env.PUBLIC_HTTPS_PORT || '443');
   setPlatformDefault.run('app_url', process.env.APP_URL || 'https://mybarber.es');
   setPlatformDefault.run('admin_domain', process.env.ADMIN_DOMAIN || 'admin.mybarber.es');
   setPlatformDefault.run('admin_email', process.env.ADMIN_EMAIL || '');
@@ -578,8 +579,10 @@ export function initDatabase(): void {
 
   db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@mybarber.es', 'MYBARBER', ?)`).run(tplNow);
 
-  // Migrar dominio anterior amrani09.ddns.net -> mybarber.es en bases existentes
+  // Migrar dominio anterior amrani09.ddns.net -> mybarber.es y puerto legacy 5687 -> 443 en bases existentes
   db.prepare(`UPDATE platform_settings SET value = REPLACE(value, 'amrani09.ddns.net', 'mybarber.es') WHERE value LIKE '%amrani09.ddns.net%'`).run();
+  db.prepare(`UPDATE platform_settings SET value = '443' WHERE key = 'public_https_port' AND value = '5687'`).run();
+  db.prepare(`UPDATE platform_settings SET value = REPLACE(value, ':5687', '') WHERE key = 'app_url' AND value LIKE '%:5687%'`).run();
   db.prepare(`UPDATE platform_settings SET value = 'google_maps' WHERE key = 'map_provider' AND value = 'openstreetmap_leaflet'`).run();
   db.prepare(`UPDATE smtp_settings SET from_address = REPLACE(from_address, 'amrani09.ddns.net', 'mybarber.es') WHERE from_address LIKE '%amrani09.ddns.net%'`).run();
   db.prepare(`UPDATE email_templates SET subject = REPLACE(subject, 'amrani09.ddns.net', 'mybarber.es'), body = REPLACE(body, 'amrani09.ddns.net', 'mybarber.es') WHERE subject LIKE '%amrani09.ddns.net%' OR body LIKE '%amrani09.ddns.net%'`).run();

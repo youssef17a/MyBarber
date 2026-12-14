@@ -6,11 +6,11 @@ class ApiConfig {
 
   static const String httpsPort = String.fromEnvironment(
     'HTTPS_PORT',
-    defaultValue: '5687',
+    defaultValue: '443',
   );
 
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://mybarber.es:5687/api/v1',
+    defaultValue: 'https://mybarber.es/api/v1',
   );
 }

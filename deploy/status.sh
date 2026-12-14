@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-HTTPS_PORT="${PUBLIC_HTTPS_PORT:-5687}"
+HTTPS_PORT="${PUBLIC_HTTPS_PORT:-443}"
 echo "=== Estado de servicios MYBARBER (puerto HTTPS LAN: ${HTTPS_PORT}) ==="
 for svc in nginx postgresql redis-server mybarber; do
   if systemctl is-active --quiet "$svc" 2>/dev/null; then

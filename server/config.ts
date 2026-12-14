@@ -3,8 +3,14 @@ import path from 'node:path';
 import fs from 'node:fs';
 import Stripe from 'stripe';
 
-export const SERVER_DOMAIN = process.env.SERVER_DOMAIN || 'mybarber.es';
-export const PUBLIC_HTTPS_PORT = Number(process.env.PUBLIC_HTTPS_PORT || 5687);
+const rawEnvDomain = (process.env.SERVER_DOMAIN || '').trim();
+export const SERVER_DOMAIN =
+  !rawEnvDomain || rawEnvDomain === 'amrani09.ddns.net' ? 'mybarber.es' : rawEnvDomain;
+const parsedPublicHttpsPort = Number(process.env.PUBLIC_HTTPS_PORT);
+export const PUBLIC_HTTPS_PORT =
+  Number.isFinite(parsedPublicHttpsPort) && parsedPublicHttpsPort >= 1 && parsedPublicHttpsPort <= 65535
+    ? Math.round(parsedPublicHttpsPort)
+    : 443;
 export const PUBLIC_BASE_URL = (
   process.env.APP_URL ||
   (PUBLIC_HTTPS_PORT !== 443 ? `https://${SERVER_DOMAIN}:${PUBLIC_HTTPS_PORT}` : `https://${SERVER_DOMAIN}`)

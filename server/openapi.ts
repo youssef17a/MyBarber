@@ -1,20 +1,36 @@
 import { PUBLIC_BASE_URL, PUBLIC_HTTPS_PORT, SERVER_DOMAIN } from './config.ts';
+import { db } from './db.ts';
 
 export function buildOpenApiSpec() {
+  const rows = db.prepare('SELECT key, value FROM platform_settings WHERE key IN (?, ?)').all('server_domain', 'public_https_port') as Array<{
+    key: string;
+    value: string;
+  }>;
+  const settingsMap = Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  const activeDomain =
+    settingsMap.server_domain && settingsMap.server_domain !== 'amrani09.ddns.net'
+      ? settingsMap.server_domain
+      : SERVER_DOMAIN;
+  const parsedPort = Number(settingsMap.public_https_port);
+  const activePort =
+    Number.isFinite(parsedPort) && parsedPort >= 1 && parsedPort <= 65535
+      ? Math.round(parsedPort)
+      : PUBLIC_HTTPS_PORT;
+
   const prodUrl =
-    PUBLIC_HTTPS_PORT !== 443
-      ? `https://${SERVER_DOMAIN}:${PUBLIC_HTTPS_PORT}/api/v1`
-      : `https://${SERVER_DOMAIN}/api/v1`;
+    activePort !== 443
+      ? `https://${activeDomain}:${activePort}/api/v1`
+      : `https://${activeDomain}/api/v1`;
   return {
     openapi: '3.0.3',
     info: {
       title: 'MYBARBER Centralized REST API',
       version: '1.0.0',
-      description: `API centralizada multi-tenant para Web Pública, Paneles SaaS y Apps Móviles Flutter conectadas al servidor ${SERVER_DOMAIN} (HTTPS puerto ${PUBLIC_HTTPS_PORT}).`,
+      description: `API centralizada multi-tenant para Web Pública, Paneles SaaS y Apps Móviles Flutter conectadas al servidor ${activeDomain} (HTTPS puerto ${activePort}).`,
     },
     servers: [
       { url: `${PUBLIC_BASE_URL}/api/v1`, description: 'Entorno Actual' },
-      { url: prodUrl, description: `Servidor HTTPS LAN/WAN (${SERVER_DOMAIN}:${PUBLIC_HTTPS_PORT})` },
+      { url: prodUrl, description: `Servidor HTTPS WAN/LAN (${activeDomain}:${activePort})` },
     ],
     components: {
       securitySchemes: {

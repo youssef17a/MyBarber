@@ -81,3 +81,4 @@ export function formatWhatsAppUrl(phone?: string | null, message?: string): stri
   const query = message ? `?text=${encodeURIComponent(message)}` : '';
   return `https://wa.me/${norm.waDigits}${query}`;
 }
+

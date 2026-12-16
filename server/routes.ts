@@ -2035,6 +2035,62 @@ export function createApiRouter() {
     });
   });
 
+  // ---------------- CARTO RASTER TILE PROXY (SERVER-SIDE API KEY) ----------------
+  const CARTO_TILE_STYLES: Record<string, string> = {
+    voyager: 'rastertiles/voyager',
+    light_all: 'light_all',
+    dark_all: 'dark_all',
+  };
+
+  router.get('/maps/tiles/:style/:z/:x/:y.png', async (req, res) => {
+    const styleKey = String(req.params.style || '');
+    const stylePath = CARTO_TILE_STYLES[styleKey];
+    if (!stylePath) {
+      res.status(400).json({ error: 'Estilo de mapa no válido' });
+      return;
+    }
+
+    const z = Number(req.params.z);
+    const x = Number(req.params.x);
+    const y = Number(req.params.y);
+    if (
+      !Number.isInteger(z) ||
+      !Number.isInteger(x) ||
+      !Number.isInteger(y) ||
+      z < 0 ||
+      z > 20 ||
+      x < 0 ||
+      y < 0 ||
+      x >= 2 ** z ||
+      y >= 2 ** z
+    ) {
+      res.status(400).json({ error: 'Coordenadas de tesela no válidas' });
+      return;
+    }
+
+    const cartoKey = (process.env.CARTO_API_KEY || '').trim();
+    const upstreamUrl = `https://basemaps.cartocdn.com/${stylePath}/${z}/${x}/${y}.png${
+      cartoKey ? `?key=${encodeURIComponent(cartoKey)}` : ''
+    }`;
+
+    try {
+      const upstream = await fetch(upstreamUrl, {
+        headers: { 'User-Agent': 'MYBARBER/1.0 (https://mybarber.es)' },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).end();
+        return;
+      }
+      const buf = Buffer.from(await upstream.arrayBuffer());
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/png');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(buf);
+    } catch {
+      res.status(502).end();
+    }
+  });
+
   // ---------------- PUBLIC MARKETPLACE & DISCOVERY ----------------
   router.get('/marketplace/discover', (req, res) => {
     const q = String(req.query.q || '').trim().toLowerCase();

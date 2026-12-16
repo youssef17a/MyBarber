@@ -36,7 +36,7 @@ interface InteractiveMapProps {
   emptyLabel?: string;
 }
 
-type TileSourceKey = 'carto' | 'osm' | 'topo';
+type TileSourceKey = 'carto' | 'carto_light' | 'carto_dark' | 'osm' | 'topo';
 
 const TILE_SOURCES: Record<
   TileSourceKey,
@@ -44,7 +44,19 @@ const TILE_SOURCES: Record<
 > = {
   carto: {
     label: 'CARTO Voyager',
-    url: 'https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',
+    url: '/api/v1/maps/tiles/voyager/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 20,
+  },
+  carto_light: {
+    label: 'CARTO Claro',
+    url: '/api/v1/maps/tiles/light_all/{z}/{x}/{y}.png',
+    attribution: '&copy; OpenStreetMap &copy; CARTO',
+    maxZoom: 20,
+  },
+  carto_dark: {
+    label: 'CARTO Oscuro',
+    url: '/api/v1/maps/tiles/dark_all/{z}/{x}/{y}.png',
     attribution: '&copy; OpenStreetMap &copy; CARTO',
     maxZoom: 20,
   },

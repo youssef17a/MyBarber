@@ -159,8 +159,7 @@ export interface GeocodeLookupResult {
   lat: number;
   lng: number;
   formattedAddress: string;
-  source: 'google' | 'lookup' | 'fallback';
-  quotaExceeded?: boolean;
+  source: 'nominatim' | 'lookup' | 'fallback';
 }
 
 const geocodeCache: Record<string, { value: GeocodeLookupResult; expiresAt: number }> = {};
@@ -183,52 +182,32 @@ export async function geocodeAddressWithFallback(params: {
     return cached.value;
   }
 
-  const apiKey = (process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '').trim();
-  if (apiKey && query.length > 3) {
+  // Open-source geocoding via OpenStreetMap Nominatim (no API key required)
+  if (query.length > 3) {
     try {
-      const url = `https://geocode.googleapis.com/v4/geocode/address/${encodeURIComponent(query)}?regionCode=es&languageCode=es`;
+      const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&countrycodes=es&limit=1&q=${encodeURIComponent(query)}`;
       const resp = await fetch(url, {
         headers: {
-          'Content-Type': 'application/json',
-          'X-Goog-Api-Key': apiKey,
-          'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
-          'X-Goog-FieldMask': 'results.location,results.formattedAddress',
+          'User-Agent': 'MYBARBER/1.0 (https://mybarber.es)',
+          'Accept-Language': 'es',
         },
         signal: AbortSignal.timeout(4500),
       });
       if (resp.ok) {
-        const data = (await resp.json()) as {
-          results?: Array<{ location?: { latitude?: number; longitude?: number }; formattedAddress?: string }>;
-        };
-        const first = data.results?.[0];
-        if (
-          first?.location &&
-          typeof first.location.latitude === 'number' &&
-          typeof first.location.longitude === 'number'
-        ) {
+        const list = (await resp.json()) as Array<{ lat?: string; lon?: string; display_name?: string }>;
+        const first = list?.[0];
+        const parsedLat = first?.lat ? Number(first.lat) : NaN;
+        const parsedLng = first?.lon ? Number(first.lon) : NaN;
+        if (Number.isFinite(parsedLat) && Number.isFinite(parsedLng)) {
           const res: GeocodeLookupResult = {
-            lat: Number(first.location.latitude.toFixed(6)),
-            lng: Number(first.location.longitude.toFixed(6)),
-            formattedAddress: first.formattedAddress || query,
-            source: 'google',
+            lat: Number(parsedLat.toFixed(6)),
+            lng: Number(parsedLng.toFixed(6)),
+            formattedAddress: first.display_name || query,
+            source: 'nominatim',
           };
           geocodeCache[cacheKey] = { value: res, expiresAt: now + 12 * 3600 * 1000 };
           return res;
         }
-      } else if (resp.status === 429) {
-        const [fLat, fLng] = resolveCoordinatesFromAddress(
-          `${params.city || ''} ${params.addressLine || ''}`,
-          params.fallbackLat ?? 40.4168,
-          params.fallbackLng ?? -3.7038,
-          false
-        );
-        return {
-          lat: fLat,
-          lng: fLng,
-          formattedAddress: query,
-          source: 'lookup',
-          quotaExceeded: true,
-        };
       }
     } catch {
       // Fall back safely to Spanish city lookup

@@ -300,12 +300,12 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
               </p>
             </div>
             <a
-              href={`https://www.google.com/maps/dir/?api=1&destination=${activeBranch.latitude},${activeBranch.longitude}`}
+              href={`https://www.openstreetmap.org/directions?to=${activeBranch.latitude},${activeBranch.longitude}`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30]"
             >
-              <Navigation className="w-3.5 h-3.5" /> Cómo llegar en Google Maps
+              <Navigation className="w-3.5 h-3.5" /> Cómo llegar (OpenStreetMap)
             </a>
           </div>
           <InteractiveMap

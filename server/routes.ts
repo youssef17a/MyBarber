@@ -153,7 +153,7 @@ function getPlatformConfig(): Record<string, string> {
     default_timezone: 'Europe/Madrid',
     storage_driver: 'local',
     reservation_hold_minutes: '15',
-    map_provider: 'google_maps',
+    map_provider: 'openstreetmap_leaflet',
     legal_controller_name: 'MYBARBER',
     legal_tax_id: '',
     legal_address: 'España',
@@ -2044,6 +2044,7 @@ export function createApiRouter() {
     const minRating = Number(req.query.min_rating || 0);
     const maxPriceEur = Number(req.query.max_price || 0);
     const availableWithin = Number(req.query.available_within || 0); // 30, 60, 120 mins
+    const maxDistanceKm = Number(req.query.max_distance_km || 0);
     const rawLat = req.query.lat !== undefined ? Number(req.query.lat) : NaN;
     const rawLng = req.query.lng !== undefined ? Number(req.query.lng) : NaN;
     const hasUserCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng) && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180;
@@ -2253,6 +2254,7 @@ export function createApiRouter() {
       .filter((s) => {
         if (modality === 'home') return false;
         if (city !== 'all' && String(s.city || '').toLowerCase() !== city.toLowerCase()) return false;
+        if (hasUserCoords && maxDistanceKm > 0 && s.distance_km !== null && s.distance_km > maxDistanceKm) return false;
         if (minRating > 0 && Number(s.rating_avg) < minRating) return false;
         if (maxPriceEur > 0 && s.min_price_cents > maxPriceEur * 100) return false;
         if (q) {
@@ -2273,6 +2275,7 @@ export function createApiRouter() {
         if (!p.home_service_enabled) return false;
         if (modality === 'shop') return false;
         if (city !== 'all' && String(p.home_base_city || '').toLowerCase() !== city.toLowerCase()) return false;
+        if (hasUserCoords && maxDistanceKm > 0 && p.distance_km !== null && p.distance_km > maxDistanceKm) return false;
         if (specialty !== 'all' && !p.specialties.some((sp) => sp.toLowerCase() === specialty.toLowerCase())) return false;
         if (minRating > 0 && Number(p.rating_avg) < minRating) return false;
         if (maxPriceEur > 0 && p.min_price_cents > maxPriceEur * 100) return false;

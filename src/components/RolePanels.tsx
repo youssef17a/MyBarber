@@ -1372,14 +1372,10 @@ export function ProWorkspacePanels({
           lat: number;
           lng: number;
           formattedAddress?: string;
-          quotaExceeded?: boolean;
         }>('/geocode', {
           method: 'POST',
           body: JSON.stringify({ addressLine: zoneHint, city: homeCity }),
         });
-        if (geo.quotaExceeded) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-        }
         setHomeLat(geo.lat);
         setHomeLng(geo.lng);
         notifyOk(

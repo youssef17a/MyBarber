@@ -289,12 +289,12 @@ export function ProDetailView({ slug, onNavigate, onBook, onStartChat }: ProDeta
               </p>
             </div>
             <a
-              href={`https://www.google.com/maps/dir/?api=1&destination=${Number(pro.home_base_lat || primaryShop?.latitude || 40.4168)},${Number(pro.home_base_lng || primaryShop?.longitude || -3.7038)}`}
+              href={`https://www.openstreetmap.org/directions?to=${Number(pro.home_base_lat || primaryShop?.latitude || 40.4168)},${Number(pro.home_base_lng || primaryShop?.longitude || -3.7038)}`}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-lg hover:border-[#121316]"
             >
-              <Navigation className="w-3.5 h-3.5" /> Abrir en Google Maps
+              <Navigation className="w-3.5 h-3.5" /> Cómo llegar (OpenStreetMap)
             </a>
           </div>
           <InteractiveMap

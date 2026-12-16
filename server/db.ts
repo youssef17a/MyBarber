@@ -583,7 +583,7 @@ export function initDatabase(): void {
   setPlatformDefault.run('default_timezone', process.env.TZ || 'Europe/Madrid');
   setPlatformDefault.run('storage_driver', process.env.STORAGE_DRIVER || 'local');
   setPlatformDefault.run('reservation_hold_minutes', '15');
-  setPlatformDefault.run('map_provider', 'google_maps');
+  setPlatformDefault.run('map_provider', 'openstreetmap_leaflet');
   setPlatformDefault.run('legal_controller_name', 'MYBARBER');
   setPlatformDefault.run('legal_tax_id', '');
   setPlatformDefault.run('legal_address', 'España');
@@ -598,7 +598,7 @@ export function initDatabase(): void {
   db.prepare(`UPDATE platform_settings SET value = REPLACE(value, 'amrani09.ddns.net', 'mybarber.es') WHERE value LIKE '%amrani09.ddns.net%'`).run();
   db.prepare(`UPDATE platform_settings SET value = '443' WHERE key = 'public_https_port' AND value = '5687'`).run();
   db.prepare(`UPDATE platform_settings SET value = REPLACE(value, ':5687', '') WHERE key = 'app_url' AND value LIKE '%:5687%'`).run();
-  db.prepare(`UPDATE platform_settings SET value = 'google_maps' WHERE key = 'map_provider' AND value = 'openstreetmap_leaflet'`).run();
+  db.prepare(`UPDATE platform_settings SET value = 'openstreetmap_leaflet' WHERE key = 'map_provider' AND value = 'google_maps'`).run();
   db.prepare(`UPDATE smtp_settings SET from_address = REPLACE(from_address, 'amrani09.ddns.net', 'mybarber.es') WHERE from_address LIKE '%amrani09.ddns.net%'`).run();
   db.prepare(`UPDATE email_templates SET subject = REPLACE(subject, 'amrani09.ddns.net', 'mybarber.es'), body = REPLACE(body, 'amrani09.ddns.net', 'mybarber.es') WHERE subject LIKE '%amrani09.ddns.net%' OR body LIKE '%amrani09.ddns.net%'`).run();
 
@@ -616,7 +616,7 @@ function seedInitialData(): void {
   setSetting.run('server_domain', 'mybarber.es');
   setSetting.run('default_currency', 'EUR');
   setSetting.run('default_timezone', 'Europe/Madrid');
-  setSetting.run('map_provider', 'google_maps');
+  setSetting.run('map_provider', 'openstreetmap_leaflet');
 
   db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@mybarber.es', 'MYBARBER', ?)`).run(now);
 

@@ -624,14 +624,10 @@ export function ShopBossWorkspace({
         lng: number;
         formattedAddress?: string;
         source?: string;
-        quotaExceeded?: boolean;
       }>('/geocode', {
         method: 'POST',
         body: JSON.stringify({ addressLine, city, postalCode }),
       });
-      if (geo.quotaExceeded) {
-        window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-      }
       if (mode === 'new') {
         setBranchLat(geo.lat);
         setBranchLng(geo.lng);

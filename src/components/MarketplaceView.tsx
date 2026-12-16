@@ -14,6 +14,8 @@ import {
   X,
   MessageCircle,
   Phone,
+  Map as MapIcon,
+  List as ListIcon,
 } from 'lucide-react';
 import {
   AuthUser,
@@ -92,6 +94,7 @@ export function MarketplaceView({
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState('');
   const [userLocation, setUserLocation] = useState<{ lat: number; lng: number } | null>(null);
+  const [maxDistanceKm, setMaxDistanceKm] = useState<number>(0);
   const [geoMessage, setGeoMessage] = useState('');
   const [selectedMapId, setSelectedMapId] = useState<string | null>(null);
   const [creativeIdx, setCreativeIdx] = useState(0);
@@ -178,6 +181,7 @@ export function MarketplaceView({
     if (userLocation) {
       params.set('lat', String(userLocation.lat));
       params.set('lng', String(userLocation.lng));
+      if (maxDistanceKm > 0) params.set('max_distance_km', String(maxDistanceKm));
     }
 
     apiFetch<{
@@ -196,7 +200,7 @@ export function MarketplaceView({
       })
       .catch((err) => setFetchError((err as Error).message || 'No se pudo cargar el catálogo.'))
       .finally(() => setLoading(false));
-  }, [query, modality, city, specialty, availableWithin, userLocation]);
+  }, [query, modality, city, specialty, availableWithin, userLocation, maxDistanceKm]);
 
   const toggleFavorite = async (targetType: 'barbershop' | 'professional', targetId: string) => {
     if (!user) {
@@ -245,7 +249,15 @@ export function MarketplaceView({
 
   const clearUserLocation = () => {
     setUserLocation(null);
+    setMaxDistanceKm(0);
     setGeoMessage('');
+  };
+
+  const selectCityFilter = (nextCity: string) => {
+    setCity(nextCity);
+    if (nextCity !== 'all') {
+      setMaxDistanceKm(0);
+    }
   };
 
   const mapMarkers: MapMarkerItem[] = useMemo(() => {
@@ -333,7 +345,7 @@ export function MarketplaceView({
                   </div>
                   <select
                     value={city}
-                    onChange={(e) => setCity(e.target.value)}
+                    onChange={(e) => selectCityFilter(e.target.value)}
                     aria-label={t('mkt.allCities')}
                     className="px-3 py-2.5 text-sm bg-white border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
                   >
@@ -345,6 +357,40 @@ export function MarketplaceView({
                     ))}
                   </select>
                 </div>
+
+                {/* Quick City Filter Pills */}
+                {availableCities.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[#525866] inline-flex items-center gap-1 mr-0.5">
+                      <MapPin className="w-3 h-3 text-[#9A6B2F]" /> Ciudad:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => selectCityFilter('all')}
+                      className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                        city === 'all'
+                          ? 'bg-[#121316] text-white border-[#121316]'
+                          : 'bg-white text-[#525866] border-[#D8D7D2] hover:border-[#121316]'
+                      }`}
+                    >
+                      Todas
+                    </button>
+                    {availableCities.map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => selectCityFilter(c)}
+                        className={`px-2.5 py-1 text-[11px] font-medium rounded-md border transition-colors cursor-pointer ${
+                          city === c
+                            ? 'bg-[#121316] text-white border-[#121316]'
+                            : 'bg-white text-[#525866] border-[#D8D7D2] hover:border-[#121316]'
+                        }`}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 {/* Quick Interactive Filters */}
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -367,31 +413,63 @@ export function MarketplaceView({
                     ))}
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => requestUserLocation(false)}
                       className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors cursor-pointer ${
                         userLocation
                           ? 'bg-[#121316] text-white'
-                          : 'text-[#121316] hover:text-[#9A6B2F]'
+                          : 'bg-white border border-[#D8D7D2] text-[#121316] hover:border-[#121316]'
                       }`}
                     >
                       <LocateFixed className="w-3.5 h-3.5" />
                       {t('mkt.nearMe')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (userLocation) setViewMode('map');
+                        else requestUserLocation(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-white border border-[#D8D7D2] text-[#121316] hover:border-[#121316] transition-colors cursor-pointer"
+                    >
+                      <MapIcon className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                      Ver en mapa
                     </button>
                     {userLocation && (
                       <button
                         type="button"
                         onClick={clearUserLocation}
                         title="Quitar filtro GPS"
-                        className="p-1 text-[#525866] hover:text-[#121316] cursor-pointer"
+                        className="p-1.5 text-[#525866] hover:text-[#121316] cursor-pointer"
                       >
                         <X className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>
                 </div>
+
+                {userLocation && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-[#E6E5E1]">
+                    <span className="text-[11px] font-medium text-[#525866] mr-1">Radio cerca de ti:</span>
+                    {[0, 5, 10, 25, 50].map((km) => (
+                      <button
+                        key={km}
+                        type="button"
+                        onClick={() => setMaxDistanceKm(km)}
+                        className={`px-2.5 py-1 text-[11px] font-mono-num font-medium rounded-md border transition-colors cursor-pointer ${
+                          maxDistanceKm === km
+                            ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                            : 'bg-white text-[#525866] border-[#D8D7D2] hover:border-[#121316]'
+                        }`}
+                      >
+                        {km === 0 ? 'Sin límite' : `≤ ${km} km`}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
                 {geoMessage && <p className="text-xs text-[#15803D] font-medium">{geoMessage}</p>}
               </div>
             </div>
@@ -600,19 +678,21 @@ export function MarketplaceView({
               <button
                 type="button"
                 onClick={() => setViewMode('list')}
-                className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
                   viewMode === 'list' ? 'bg-white text-[#121316]' : 'text-[#525866]'
                 }`}
               >
+                <ListIcon className="w-3.5 h-3.5" />
                 {t('mkt.list')}
               </button>
               <button
                 type="button"
                 onClick={() => setViewMode('map')}
-                className={`px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md cursor-pointer ${
                   viewMode === 'map' ? 'bg-white text-[#121316]' : 'text-[#525866]'
                 }`}
               >
+                <MapIcon className="w-3.5 h-3.5" />
                 {t('mkt.map')}
               </button>
             </div>
@@ -625,35 +705,80 @@ export function MarketplaceView({
           </div>
         )}
 
-        {/* Real Interactive Google Maps View */}
+        {/* Free Open-Source Leaflet / OpenStreetMap View */}
         {viewMode === 'map' && (
           <div className="bg-white border border-[#E6E5E1] rounded-xl p-4 sm:p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-lg font-semibold text-[#121316]">{t('mkt.mapTitle')}</h2>
-                <p className="text-xs text-[#525866]">{t('mkt.mapSub')}</p>
+                <p className="text-xs text-[#525866]">
+                  {t('mkt.mapSub')} · Mapas gratuitos OpenStreetMap / CARTO
+                </p>
               </div>
-              <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866]">
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#121316] border border-[#9A6B2F]" />
-                  {barbershops.length} barberías
-                </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#15803D]" />
-                  {professionals.filter((p) => p.home_service_enabled).length} a domicilio
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={city}
+                  onChange={(e) => selectCityFilter(e.target.value)}
+                  aria-label="Filtrar por ciudad en el mapa"
+                  className="px-2.5 py-1.5 text-xs font-medium bg-[#F8F8F7] border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                >
+                  <option value="all">{t('mkt.allCities')}</option>
+                  {availableCities.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => requestUserLocation(false)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
+                    userLocation
+                      ? 'bg-[#2563EB] text-white border-[#2563EB]'
+                      : 'bg-[#F8F8F7] text-[#121316] border-[#D8D7D2] hover:border-[#121316]'
+                  }`}
+                >
+                  <LocateFixed className="w-3.5 h-3.5" />
+                  {userLocation ? 'Actualizar mi GPS' : 'Usar mi ubicación GPS'}
+                </button>
                 {userLocation && (
-                  <span className="inline-flex items-center gap-1.5 text-[#2563EB] font-medium">
-                    <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB]" />
-                    Tu GPS
-                  </span>
+                  <select
+                    value={maxDistanceKm}
+                    onChange={(e) => setMaxDistanceKm(Number(e.target.value))}
+                    aria-label="Radio de búsqueda"
+                    className="px-2.5 py-1.5 text-xs font-mono-num font-medium bg-[#F8F8F7] border border-[#D8D7D2] rounded-lg focus:outline-none focus:border-[#121316]"
+                  >
+                    <option value={0}>Todo el mapa</option>
+                    <option value={5}>Radio ≤ 5 km</option>
+                    <option value={10}>Radio ≤ 10 km</option>
+                    <option value={25}>Radio ≤ 25 km</option>
+                    <option value={50}>Radio ≤ 50 km</option>
+                  </select>
                 )}
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-4 text-xs text-[#525866]">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#121316] border border-[#9A6B2F]" />
+                {barbershops.length} barberías
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#15803D]" />
+                {professionals.filter((p) => p.home_service_enabled).length} a domicilio
+              </span>
+              {userLocation && (
+                <span className="inline-flex items-center gap-1.5 text-[#2563EB] font-medium">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#2563EB]" />
+                  Tu GPS{maxDistanceKm > 0 ? ` (radio ${maxDistanceKm} km)` : ''}
+                </span>
+              )}
             </div>
 
             <InteractiveMap
               markers={mapMarkers}
               userLocation={userLocation}
+              searchRadiusKm={userLocation ? maxDistanceKm : 0}
               selectedId={selectedMapId}
               onSelectMarker={(item) => setSelectedMapId(item.id)}
               onOpenDetail={(item) => {

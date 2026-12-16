@@ -3,13 +3,27 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { CURRENT_PRIVACY_VERSION, DATA_DIR, hashPassword } from './config.ts';
 
-const DB_PATH = path.join(DATA_DIR, 'mybarber.db');
-export const db = new DatabaseSync(DB_PATH);
+export const DB_PATH = path.join(DATA_DIR, 'mybarber.db');
+export let db = new DatabaseSync(DB_PATH);
 
 db.exec(`
   PRAGMA journal_mode = WAL;
   PRAGMA foreign_keys = ON;
 `);
+
+export function reopenDatabase(): void {
+  try {
+    db.close();
+  } catch {
+    // Already closed
+  }
+  db = new DatabaseSync(DB_PATH);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA foreign_keys = ON;
+  `);
+  initDatabase();
+}
 
 export function initDatabase(): void {
   db.exec(`
@@ -576,6 +590,7 @@ export function initDatabase(): void {
   setPlatformDefault.run('legal_dpo_email', 'privacidad@mybarber.es');
   setPlatformDefault.run('legal_retention_months', '36');
   setPlatformDefault.run('privacy_policy_version', CURRENT_PRIVACY_VERSION);
+  setPlatformDefault.run('google_site_verification', '');
 
   db.prepare(`INSERT OR IGNORE INTO smtp_settings (id, from_address, from_name, updated_at) VALUES (1, 'no-reply@mybarber.es', 'MYBARBER', ?)`).run(tplNow);
 

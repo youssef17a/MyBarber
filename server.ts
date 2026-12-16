@@ -6,10 +6,11 @@ import fs from 'node:fs';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import { createServer as createViteServer } from 'vite';
-import { initDatabase, db } from './server/db.ts';
+import { initDatabase } from './server/db.ts';
 import { createApiRouter } from './server/routes.ts';
 import { attachChatWebSocket } from './server/chatWs.ts';
-import { PORT, PUBLIC_BASE_URL, SERVER_DOMAIN, UPLOADS_DIR } from './server/config.ts';
+import { PORT, SERVER_DOMAIN, UPLOADS_DIR } from './server/config.ts';
+import { buildRobotsTxt, buildSitemapXml, getSeoOrigin, injectSeoIntoHtml } from './server/seo.ts';
 
 async function bootstrapServer() {
   initDatabase();
@@ -47,27 +48,14 @@ async function bootstrapServer() {
   app.use('/api/v1', createApiRouter());
 
   // SEO robots.txt & dynamic sitemap.xml
-  app.get('/robots.txt', (_req, res) => {
-    res.type('text/plain').send(
-      `User-agent: *\nAllow: /\nDisallow: /api/v1/superadmin\nSitemap: ${PUBLIC_BASE_URL}/sitemap.xml\n`
-    );
+  app.get('/robots.txt', (req, res) => {
+    const origin = getSeoOrigin(req);
+    res.type('text/plain').send(buildRobotsTxt(origin));
   });
 
-  app.get('/sitemap.xml', (_req, res) => {
-    const shops = db.prepare("SELECT slug FROM barbershops WHERE status = 'active'").all() as Array<{ slug: string }>;
-    const pros = db.prepare('SELECT slug FROM professionals').all() as Array<{ slug: string }>;
-    const urls = [
-      `${PUBLIC_BASE_URL}/`,
-      `${PUBLIC_BASE_URL}/explorar`,
-      `${PUBLIC_BASE_URL}/portfolio`,
-      `${PUBLIC_BASE_URL}/planes`,
-      ...shops.map((s) => `${PUBLIC_BASE_URL}/barberia/${s.slug}`),
-      ...pros.map((p) => `${PUBLIC_BASE_URL}/profesional/${p.slug}`),
-    ];
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
-      .map((u) => `  <url><loc>${u}</loc></url>`)
-      .join('\n')}\n</urlset>`;
-    res.type('application/xml').send(xml);
+  app.get('/sitemap.xml', (req, res) => {
+    const origin = getSeoOrigin(req);
+    res.type('application/xml').send(buildSitemapXml(origin));
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -76,14 +64,42 @@ async function bootstrapServer() {
       server: { middlewareMode: true },
       appType: 'spa',
     });
+
+    app.use(async (req, res, next) => {
+      if (
+        req.method !== 'GET' ||
+        req.path.startsWith('/api/') ||
+        req.path.startsWith('/uploads/') ||
+        req.path.startsWith('/src/') ||
+        req.path.startsWith('/node_modules/') ||
+        req.path.startsWith('/@') ||
+        path.extname(req.path) !== '' ||
+        !req.headers.accept?.includes('text/html')
+      ) {
+        return next();
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawHtml = fs.readFileSync(indexPath, 'utf8');
+        const seoHtml = injectSeoIntoHtml(rawHtml, req);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, seoHtml);
+        res.status(200).set({ 'Content-Type': 'text/html' }).end(transformed);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
+
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req, res) => {
+    app.use(express.static(distDir, { index: false }));
+    app.get('*', (req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
       if (fs.existsSync(indexHtml)) {
-        res.sendFile(indexHtml);
+        const rawHtml = fs.readFileSync(indexHtml, 'utf8');
+        const seoHtml = injectSeoIntoHtml(rawHtml, req);
+        res.status(200).set({ 'Content-Type': 'text/html' }).send(seoHtml);
       } else {
         res.status(404).send('Build not found');
       }

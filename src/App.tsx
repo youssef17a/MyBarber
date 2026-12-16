@@ -14,10 +14,46 @@ import { LegalModal } from './components/LegalModal';
 import { CookieBanner } from './components/CookieBanner';
 import { apiFetch } from './lib/api';
 import { useI18n } from './lib/i18n';
+import { applyClientSeo } from './lib/seo';
+
+function parsePathToRoute(pathname: string): AppRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/explorar') return { view: 'explore', modality: 'all' };
+  if (clean === '/domicilio') return { view: 'explore', modality: 'home' };
+  if (clean === '/portfolio') return { view: 'portfolio' };
+  if (clean === '/api-docs') return { view: 'api-docs' };
+  const shopMatch = clean.match(/^\/barberia\/([^/]+)$/);
+  if (shopMatch) return { view: 'shop', slug: decodeURIComponent(shopMatch[1]) };
+  const proMatch = clean.match(/^\/profesional\/([^/]+)$/);
+  if (proMatch) return { view: 'pro', slug: decodeURIComponent(proMatch[1]) };
+  return { view: 'home' };
+}
+
+function routeToPath(r: AppRoute): string {
+  switch (r.view) {
+    case 'explore':
+      return r.modality === 'home' ? '/domicilio' : '/explorar';
+    case 'portfolio':
+      return '/portfolio';
+    case 'api-docs':
+      return '/api-docs';
+    case 'shop':
+      return `/barberia/${encodeURIComponent(r.slug)}`;
+    case 'pro':
+      return `/profesional/${encodeURIComponent(r.slug)}`;
+    case 'dashboard':
+      return '/panel';
+    case 'home':
+    default:
+      return '/';
+  }
+}
 
 export default function App() {
   const { t, lang, isRtl } = useI18n();
-  const [route, setRoute] = useState<AppRoute>({ view: 'home' });
+  const [route, setRouteState] = useState<AppRoute>(() =>
+    typeof window !== 'undefined' ? parsePathToRoute(window.location.pathname) : { view: 'home' }
+  );
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [authInitialMode, setAuthInitialMode] = useState<'login' | 'register' | null>(null);
@@ -25,6 +61,16 @@ export default function App() {
   const [bookingTarget, setBookingTarget] = useState<BookingTarget | null>(null);
   const [pendingChatTarget, setPendingChatTarget] = useState<ChatLaunchTarget | null>(null);
   const [requestedSection, setRequestedSection] = useState<string | null>(null);
+
+  const setRoute = (nextRoute: AppRoute) => {
+    setRouteState(nextRoute);
+    if (typeof window !== 'undefined') {
+      const targetPath = routeToPath(nextRoute);
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, '', targetPath);
+      }
+    }
+  };
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [legalDoc, setLegalDoc] = useState<LegalDocType | null>(null);
   const [cookieSettingsOpen, setCookieSettingsOpen] = useState(false);
@@ -39,9 +85,25 @@ export default function App() {
 
   useEffect(() => {
     const onQuotaExceeded = () => setGmpQuotaExceeded(true);
+    const onPopState = () => setRouteState(parsePathToRoute(window.location.pathname));
     window.addEventListener('gmp-quota-exceeded', onQuotaExceeded);
-    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuotaExceeded);
+      window.removeEventListener('popstate', onPopState);
+    };
   }, []);
+
+  useEffect(() => {
+    if (route.view === 'dashboard' || route.view === 'api-docs') {
+      applyClientSeo({
+        title: 'Mi Panel – MYBARBER',
+        description: 'Área de gestión privada en MYBARBER.',
+        path: routeToPath(route),
+        noindex: true,
+      });
+    }
+  }, [route]);
 
   useEffect(() => {
     if (inviteToken) {

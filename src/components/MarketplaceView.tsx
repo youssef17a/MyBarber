@@ -27,6 +27,7 @@ import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 import { InteractiveMap, MapMarkerItem } from './InteractiveMap';
 import { useI18n } from '../lib/i18n';
+import { applyClientSeo } from '../lib/seo';
 
 interface MarketplaceViewProps {
   initialModality?: 'all' | 'shop' | 'home';
@@ -98,6 +99,72 @@ export function MarketplaceView({
   useEffect(() => {
     setModality(initialModality);
   }, [initialModality]);
+
+  useEffect(() => {
+    const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
+    if (modality === 'home' || pathname === '/domicilio') {
+      applyClientSeo({
+        title: 'Barbero a Domicilio en España – MYBARBER',
+        description:
+          'Reserva un barbero profesional a domicilio con cálculo exacto de cobertura, equipamiento esterilizado y precios claros en mybarber.es.',
+        path: '/domicilio',
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'Service',
+          name: 'Servicio de Barbero y Peluquería a Domicilio MYBARBER',
+          provider: { '@type': 'Organization', name: 'MYBARBER', url: window.location.origin },
+          areaServed: 'ES',
+        },
+      });
+    } else if (pathname === '/explorar') {
+      applyClientSeo({
+        title: 'Explorar Barberías y Peluquerías Cerca de Ti – MYBARBER',
+        description:
+          'Compara barberías con local físico y peluqueros a domicilio por ciudad, valoración y disponibilidad inmediata en mybarber.es.',
+        path: '/explorar',
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'ItemList',
+          name: 'Barberías verificadas en MYBARBER',
+          itemListElement: barbershops.slice(0, 15).map((s, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            name: s.name,
+            url: `${window.location.origin}/barberia/${s.slug}`,
+          })),
+        },
+      });
+    } else {
+      applyClientSeo({
+        title: 'MYBARBER – Reserva tu Barbería y Barbero a Domicilio',
+        description:
+          'Encuentra barberías verificadas y barberos a domicilio cerca de ti en España. Compara trabajos reales, consulta disponibilidad y reserva online en mybarber.es.',
+        path: '/',
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@graph': [
+            {
+              '@type': 'Organization',
+              name: 'MYBARBER',
+              url: window.location.origin,
+              logo: `${window.location.origin}/favicon.svg`,
+            },
+            {
+              '@type': 'WebSite',
+              name: 'MYBARBER',
+              url: window.location.origin,
+              inLanguage: 'es-ES',
+              potentialAction: {
+                '@type': 'SearchAction',
+                target: `${window.location.origin}/explorar?q={search_term_string}`,
+                'query-input': 'required name=search_term_string',
+              },
+            },
+          ],
+        },
+      });
+    }
+  }, [modality, barbershops]);
 
   useEffect(() => {
     setLoading(true);

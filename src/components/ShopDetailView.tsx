@@ -6,6 +6,7 @@ import { ChatLaunchTarget, PaymentMethodCode, PortfolioItem, ReviewItem, Service
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 import { InteractiveMap } from './InteractiveMap';
+import { applyClientSeo } from '../lib/seo';
 
 interface ShopDetailViewProps {
   slug: string;
@@ -69,6 +70,40 @@ export function ShopDetailView({ slug, onNavigate, onBook, onStartChat }: ShopDe
       .then((res) => {
         setData(res);
         setSelectedBranchId(res.branches[0]?.id || '');
+        const primary = res.branches[0];
+        const city = primary?.city || 'España';
+        applyClientSeo({
+          title: `${res.shop.name} – Barbería en ${city} | MYBARBER`.slice(0, 65),
+          description: `${res.shop.description.slice(0, 120)} Reserva cita online en ${res.shop.name} (${city}).`.slice(0, 160),
+          path: `/barberia/${res.shop.slug}`,
+          image: res.shop.cover_url,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'BarberShop',
+            name: res.shop.name,
+            description: res.shop.description,
+            url: `${window.location.origin}/barberia/${res.shop.slug}`,
+            telephone: res.shop.phone || undefined,
+            priceRange: '€€',
+            address: primary
+              ? {
+                  '@type': 'PostalAddress',
+                  streetAddress: primary.address_line,
+                  addressLocality: primary.city,
+                  postalCode: primary.postal_code,
+                  addressCountry: 'ES',
+                }
+              : undefined,
+            aggregateRating:
+              res.shop.rating_count > 0
+                ? {
+                    '@type': 'AggregateRating',
+                    ratingValue: Number(res.shop.rating_avg.toFixed(2)),
+                    reviewCount: res.shop.rating_count,
+                  }
+                : undefined,
+          },
+        });
       })
       .catch((err) => setError((err as Error).message))
       .finally(() => setLoading(false));

@@ -4,6 +4,7 @@ import { AuthUser, PortfolioItem } from '../types';
 import { apiFetch, safeImageUrl } from '../lib/api';
 import { AppRoute } from './Navbar';
 import { useI18n } from '../lib/i18n';
+import { applyClientSeo } from '../lib/seo';
 
 interface PortfolioViewProps {
   user: AuthUser | null;
@@ -20,6 +21,21 @@ export function PortfolioView({ user, onNavigate, onRequireAuth }: PortfolioView
   const [reportReason, setReportReason] = useState('');
   const [notice, setNotice] = useState('');
   const [errorNotice, setErrorNotice] = useState('');
+
+  useEffect(() => {
+    applyClientSeo({
+      title: 'Portfolio de Cortes, Degradados y Barbas – MYBARBER',
+      description:
+        'Explora trabajos reales de barberos verificados en España: degradados, barbas y cortes modernos. Reserva el estilo directamente en mybarber.es.',
+      path: '/portfolio',
+      jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'ImageGallery',
+        name: 'Portfolio Profesional MYBARBER',
+        url: `${window.location.origin}/portfolio`,
+      },
+    });
+  }, []);
 
   useEffect(() => {
     setErrorNotice('');

@@ -51,6 +51,12 @@ import {
 } from './availability.ts';
 import { buildOpenApiSpec } from './openapi.ts';
 import { broadcastToUsers, getOnlineUserIds } from './chatWs.ts';
+import {
+  buildLogicalJsonExport,
+  createFullBackupArchive,
+  getBackupInventory,
+  restoreFromBackupArchive,
+} from './backup.ts';
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -154,6 +160,7 @@ function getPlatformConfig(): Record<string, string> {
     legal_dpo_email: `privacidad@${SERVER_DOMAIN}`,
     legal_retention_months: '36',
     privacy_policy_version: CURRENT_PRIVACY_VERSION,
+    google_site_verification: '',
   };
   for (const r of rows) {
     map[r.key] = r.value;
@@ -5454,6 +5461,7 @@ export function createApiRouter() {
       emailTemplates,
       platformSettings,
       envStatus,
+      backupInventory: getBackupInventory(),
     });
   });
 
@@ -6189,6 +6197,7 @@ export function createApiRouter() {
       legalDpoEmail,
       legalRetentionMonths,
       privacyPolicyVersion,
+      googleSiteVerification,
     } = req.body as {
       serverDomain?: string;
       publicHttpsPort?: number | string;
@@ -6205,6 +6214,7 @@ export function createApiRouter() {
       legalDpoEmail?: string;
       legalRetentionMonths?: number | string;
       privacyPolicyVersion?: string;
+      googleSiteVerification?: string;
     };
 
     const cleanDomain = (serverDomain || SERVER_DOMAIN).trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
@@ -6251,6 +6261,10 @@ export function createApiRouter() {
     }
     if (privacyPolicyVersion !== undefined && privacyPolicyVersion.trim()) {
       upsert.run('privacy_policy_version', privacyPolicyVersion.trim().slice(0, 40));
+    }
+    if (googleSiteVerification !== undefined) {
+      const cleanToken = googleSiteVerification.trim().replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 120);
+      upsert.run('google_site_verification', cleanToken);
     }
 
     logAudit(req.session!.uid, 'update_platform_settings', 'platform_settings', 'global', null, {
@@ -6592,6 +6606,72 @@ export function createApiRouter() {
       },
     });
   });
+
+  // Backups & Server Migration (Superadmin only)
+  const backupUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 150 * 1024 * 1024 },
+  });
+
+  router.get('/superadmin/backup/info', requireAuth, requireRoles('superadmin'), (_req: AuthRequest, res) => {
+    res.json({ inventory: getBackupInventory() });
+  });
+
+  router.get('/superadmin/backup/download', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    try {
+      const cfg = getPlatformConfig();
+      const { buffer, filename, manifest } = createFullBackupArchive(cfg);
+      logAudit(req.session!.uid, 'backup_downloaded', 'system', filename, null, {
+        dbBytes: manifest.dbBytes,
+        uploadsCount: manifest.uploadsCount,
+      });
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message || 'Error al generar el archivo de respaldo.' });
+    }
+  });
+
+  router.get('/superadmin/backup/json', requireAuth, requireRoles('superadmin'), (req: AuthRequest, res) => {
+    try {
+      const payload = buildLogicalJsonExport();
+      const stamp = new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15);
+      const filename = `mybarber-data-${stamp}.json`;
+      logAudit(req.session!.uid, 'backup_json_downloaded', 'system', filename);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(JSON.stringify(payload, null, 2));
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message || 'Error al exportar datos JSON.' });
+    }
+  });
+
+  router.post(
+    '/superadmin/backup/restore',
+    requireAuth,
+    requireRoles('superadmin'),
+    backupUpload.single('backup'),
+    (req: AuthRequest, res) => {
+      try {
+        if (!req.file?.buffer) {
+          res.status(400).json({ error: 'Adjunta un archivo de copia de seguridad (.tar.gz).' });
+          return;
+        }
+        const result = restoreFromBackupArchive(req.file.buffer);
+        logAudit(req.session!.uid, 'backup_restored', 'system', req.file.originalname, null, result);
+        res.json({
+          ok: true,
+          message: `Copia restaurada correctamente (${result.restoredUploadsCount} archivos multimedia). Se guardó respaldo previo automático (${result.safetyBackupFilename}).`,
+          ...result,
+        });
+      } catch (err) {
+        res.status(400).json({ error: (err as Error).message || 'No se pudo restaurar la copia de seguridad.' });
+      }
+    }
+  );
 
   // ---------------- REAL-TIME MESSAGING / CHAT PLATFORM ----------------
   const formatThreadForUser = (row: Record<string, unknown>, viewerUid: string, onlineSet: Set<string>) => {

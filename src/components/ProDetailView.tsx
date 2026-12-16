@@ -6,6 +6,7 @@ import { ChatLaunchTarget, PaymentMethodCode, PortfolioItem, ReviewItem, Service
 import { AppRoute } from './Navbar';
 import { BookingTarget } from './BookingModal';
 import { InteractiveMap } from './InteractiveMap';
+import { applyClientSeo } from '../lib/seo';
 
 interface ProDetailViewProps {
   slug: string;
@@ -67,7 +68,33 @@ export function ProDetailView({ slug, onNavigate, onBook, onStartChat }: ProDeta
     setLoading(true);
     setError('');
     apiFetch<ProDetailPayload>(`/professionals/${slug}`)
-      .then(setData)
+      .then((res) => {
+        setData(res);
+        const city = res.pro.home_base_city || 'España';
+        applyClientSeo({
+          title: `${res.pro.display_name} – Barbero en ${city} | MYBARBER`.slice(0, 65),
+          description: `${res.pro.bio.slice(0, 120)} Reserva cita online con ${res.pro.display_name} en ${city}.`.slice(0, 160),
+          path: `/profesional/${res.pro.slug}`,
+          ogType: 'profile',
+          image: res.pro.avatar_url,
+          jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'HealthAndBeautyBusiness',
+            name: `${res.pro.display_name} · Barbero`,
+            description: res.pro.bio,
+            url: `${window.location.origin}/profesional/${res.pro.slug}`,
+            areaServed: city,
+            aggregateRating:
+              res.pro.rating_count > 0
+                ? {
+                    '@type': 'AggregateRating',
+                    ratingValue: Number(res.pro.rating_avg.toFixed(2)),
+                    reviewCount: res.pro.rating_count,
+                  }
+                : undefined,
+          },
+        });
+      })
       .catch((err) => setError((err as Error).message || 'Profesional no disponible'))
       .finally(() => setLoading(false));
   }, [slug]);

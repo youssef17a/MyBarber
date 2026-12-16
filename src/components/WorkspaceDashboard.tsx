@@ -1,10 +1,15 @@
 import { FormEvent, useEffect, useState } from 'react';
 import {
+  Archive,
+  ArrowRightLeft,
   Calendar,
   Check,
   Clock,
   Copy,
   CreditCard,
+  Database,
+  Download,
+  ExternalLink,
   Heart,
   Image as ImageIcon,
   LogOut,
@@ -15,6 +20,7 @@ import {
   Play,
   Scale,
   Scissors,
+  Search,
   Server,
   ShieldAlert,
   ShieldCheck,
@@ -22,6 +28,7 @@ import {
   Star,
   Store,
   Terminal,
+  Upload,
   UserPlus,
   Users,
   X,
@@ -39,7 +46,7 @@ import {
   PendingApprovalRow,
   ShopBalanceRow,
 } from '../types';
-import { apiFetch, formatEur, SERVER_DOMAIN, setAuthToken } from '../lib/api';
+import { apiDownloadBlob, apiFetch, formatEur, SERVER_DOMAIN, setAuthToken } from '../lib/api';
 import { useI18n } from '../lib/i18n';
 import { ShopBossWorkspace, ShopOverviewData } from './ShopBossWorkspace';
 import { ChatWorkspace } from './ChatWorkspace';
@@ -143,6 +150,21 @@ export function WorkspaceDashboard({
     emailTemplates: Array<{ code: string; name: string; subject: string; body: string; updated_at: string }>;
     platformSettings?: Record<string, string>;
     envStatus?: Array<{ key: string; configured: boolean; displayValue: string; scope: string }>;
+    backupInventory?: {
+      dbBytes: number;
+      dbUpdatedAt: string;
+      uploadsCount: number;
+      uploadsBytes: number;
+      counts: {
+        users: number;
+        barbershops: number;
+        professionals: number;
+        bookings: number;
+        portfolioItems: number;
+        reviews: number;
+      };
+      seoUrlsCount: number;
+    };
   } | null>(null);
   const [superFinanceTab, setSuperFinanceTab] = useState<SuperFinanceTab>('payments');
   const [superFinanceKey, setSuperFinanceKey] = useState(0);
@@ -174,6 +196,12 @@ export function WorkspaceDashboard({
   const [cfgDpoEmail, setCfgDpoEmail] = useState(`privacidad@${SERVER_DOMAIN}`);
   const [cfgRetentionMonths, setCfgRetentionMonths] = useState('36');
   const [cfgPrivacyVersion, setCfgPrivacyVersion] = useState('2026-12-v1');
+  const [cfgGoogleVerification, setCfgGoogleVerification] = useState('');
+  const [backupDownloading, setBackupDownloading] = useState(false);
+  const [backupJsonDownloading, setBackupJsonDownloading] = useState(false);
+  const [backupRestoring, setBackupRestoring] = useState(false);
+  const [restoreFile, setRestoreFile] = useState<File | null>(null);
+  const [restoreConfirmed, setRestoreConfirmed] = useState(false);
   const [copiedCmdKey, setCopiedCmdKey] = useState<string | null>(null);
   const [openApiSpec, setOpenApiSpec] = useState<{
     openapi: string;
@@ -242,6 +270,7 @@ export function WorkspaceDashboard({
           setCfgDpoEmail(saRes.platformSettings.legal_dpo_email || `privacidad@${dom}`);
           setCfgRetentionMonths(saRes.platformSettings.legal_retention_months || '36');
           setCfgPrivacyVersion(saRes.platformSettings.privacy_policy_version || '2026-12-v1');
+          setCfgGoogleVerification(saRes.platformSettings.google_site_verification || '');
         }
         apiFetch<{ openapi: string; paths: Record<string, Record<string, { tags?: string[]; summary?: string }>> }>('/openapi.json')
           .then(setOpenApiSpec)
@@ -1334,6 +1363,16 @@ export function WorkspaceDashboard({
                       <label className="block text-xs text-[#525866] mb-1">Versión Política Privacidad</label>
                       <input type="text" value={cfgPrivacyVersion} onChange={(e) => setCfgPrivacyVersion(e.target.value)} placeholder="2026-12-v1" className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg" />
                     </div>
+                    <div>
+                      <label className="block text-xs text-[#525866] mb-1">Google Search Console (token meta)</label>
+                      <input
+                        type="text"
+                        value={cfgGoogleVerification}
+                        onChange={(e) => setCfgGoogleVerification(e.target.value)}
+                        placeholder="Código verification de Google"
+                        className="w-full px-3 py-2 text-sm font-mono-num border border-[#D8D7D2] rounded-lg"
+                      />
+                    </div>
                   </div>
                 </div>
 
@@ -1360,9 +1399,10 @@ export function WorkspaceDashboard({
                             legalDpoEmail: cfgDpoEmail,
                             legalRetentionMonths: Number(cfgRetentionMonths) || 36,
                             privacyPolicyVersion: cfgPrivacyVersion,
+                            googleSiteVerification: cfgGoogleVerification,
                           }),
                         });
-                        notifyOk('Variables de plataforma, titularidad legal y RGPD guardados.');
+                        notifyOk('Variables de plataforma, SEO, titularidad legal y RGPD guardados.');
                         loadWorkspaceData();
                       } catch (err) {
                         setErrorMsg((err as Error).message);
@@ -1392,6 +1432,246 @@ export function WorkspaceDashboard({
                     ))}
                   </div>
                 )}
+              </div>
+
+              {/* 2B. Posicionamiento SEO en Google & Sitemap */}
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">
+                      <Search className="w-4 h-4 text-[#9A6B2F]" /> Posicionamiento SEO en Google &amp; Redes Sociales
+                    </h2>
+                    <p className="text-xs text-[#525866] mt-0.5">
+                      URLs amigables, etiquetas OpenGraph, Schema.org JSON-LD por barbería/profesional y sitemap XML dinámico listos para indexar.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href="/sitemap.xml"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D8D7D2] rounded-lg hover:border-[#121316] text-[#121316]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Abrir sitemap.xml
+                    </a>
+                    <a
+                      href="/robots.txt"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-[#D8D7D2] rounded-lg hover:border-[#121316] text-[#121316]"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" /> Ver robots.txt
+                    </a>
+                  </div>
+                </div>
+
+                <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">URLs en Sitemap XML</p>
+                    <p className="font-mono-num text-lg font-bold text-[#121316] mt-0.5">
+                      {superData.backupInventory?.seoUrlsCount ?? 4} rutas
+                    </p>
+                  </div>
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">Datos Estructurados</p>
+                    <p className="font-semibold text-[#15803D] mt-0.5">Schema.org + Rating</p>
+                  </div>
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">Metas en Servidor (SSR)</p>
+                    <p className="font-semibold text-[#15803D] mt-0.5">Inyección HTML por ruta</p>
+                  </div>
+                  <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                    <p className="text-[#525866]">Search Console</p>
+                    <p className={`font-semibold mt-0.5 ${cfgGoogleVerification.trim() ? 'text-[#15803D]' : 'text-[#9A6B2F]'}`}>
+                      {cfgGoogleVerification.trim() ? 'Token configurado' : 'Pendiente (opcional)'}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="p-3.5 bg-[#FAF7F2] border border-[#E8DFD1] rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="text-[#525866]">
+                    Envía <span className="font-mono-num font-semibold text-[#121316]">{baseOrigin}/sitemap.xml</span> en Google Search Console para acelerar el rastreo de tus barberías (<span className="font-mono-num">/barberia/slug</span>) y peluqueros (<span className="font-mono-num">/profesional/slug</span>).
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => copyCommand('sitemap_url', `${baseOrigin}/sitemap.xml`)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#D8D7D2] rounded-md font-medium text-[#121316] cursor-pointer shrink-0"
+                  >
+                    {copiedCmdKey === 'sitemap_url' ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+                    {copiedCmdKey === 'sitemap_url' ? 'Copiado' : 'Copiar Sitemap'}
+                  </button>
+                </div>
+              </div>
+
+              {/* 2C. Backups Descargables Completos y Migración de Servidor */}
+              <div className="p-5 bg-white border border-[#E6E5E1] rounded-xl space-y-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h2 className="font-display font-semibold text-[#121316] flex items-center gap-2">
+                      <Archive className="w-4 h-4 text-[#9A6B2F]" /> Backups Completos y Migración de Servidor (SRV → SRV)
+                    </h2>
+                    <p className="text-xs text-[#525866] mt-0.5">
+                      Descarga en un solo archivo <span className="font-mono-num">.tar.gz</span> la base de datos completa (snapshot consistente SQLite + JSON) junto con todas las fotos/vídeos de <span className="font-mono-num">/uploads</span>, o restaura en otro servidor.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={backupDownloading}
+                      onClick={async () => {
+                        setBackupDownloading(true);
+                        try {
+                          const file = await apiDownloadBlob('/superadmin/backup/download', 'mybarber-backup.tar.gz');
+                          notifyOk(`Backup completo descargado: ${file}`);
+                        } catch (err) {
+                          setErrorMsg((err as Error).message);
+                        } finally {
+                          setBackupDownloading(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#121316] text-white text-xs font-medium rounded-lg hover:bg-[#272A30] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      {backupDownloading ? 'Empaquetando...' : 'Descargar Backup Completo (.tar.gz)'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={backupJsonDownloading}
+                      onClick={async () => {
+                        setBackupJsonDownloading(true);
+                        try {
+                          const file = await apiDownloadBlob('/superadmin/backup/json', 'mybarber-data.json');
+                          notifyOk(`Exportación JSON descargada: ${file}`);
+                        } catch (err) {
+                          setErrorMsg((err as Error).message);
+                        } finally {
+                          setBackupJsonDownloading(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-[#D8D7D2] text-[#121316] text-xs font-medium rounded-lg hover:border-[#121316] disabled:opacity-60 cursor-pointer"
+                    >
+                      <Database className="w-3.5 h-3.5 text-[#9A6B2F]" />
+                      {backupJsonDownloading ? 'Exportando...' : 'Descargar solo JSON'}
+                    </button>
+                  </div>
+                </div>
+
+                {superData.backupInventory && (
+                  <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Base de datos (mybarber.db)</p>
+                      <p className="font-mono-num text-base font-bold text-[#121316] mt-0.5">
+                        {(superData.backupInventory.dbBytes / (1024 * 1024)).toFixed(2)} MB
+                      </p>
+                    </div>
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Archivos en /uploads</p>
+                      <p className="font-mono-num text-base font-bold text-[#121316] mt-0.5">
+                        {superData.backupInventory.uploadsCount} ({(superData.backupInventory.uploadsBytes / (1024 * 1024)).toFixed(2)} MB)
+                      </p>
+                    </div>
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Negocios y Profesionales</p>
+                      <p className="font-mono-num text-base font-bold text-[#121316] mt-0.5">
+                        {superData.backupInventory.counts.barbershops} / {superData.backupInventory.counts.professionals}
+                      </p>
+                    </div>
+                    <div className="p-3 bg-[#F8F8F7] border border-[#E6E5E1] rounded-lg">
+                      <p className="text-[#525866]">Usuarios y Citas</p>
+                      <p className="font-mono-num text-base font-bold text-[#121316] mt-0.5">
+                        {superData.backupInventory.counts.users} / {superData.backupInventory.counts.bookings}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid md:grid-cols-2 gap-4 pt-2 border-t border-[#F0EFEA]">
+                  {/* Restaurar desde archivo .tar.gz */}
+                  <div className="p-4 bg-[#F8F8F7] border border-[#E6E5E1] rounded-xl space-y-3 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-[#121316]">
+                      <Upload className="w-4 h-4 text-[#9A6B2F]" /> Restaurar Backup desde Archivo (.tar.gz)
+                    </div>
+                    <p className="text-[#525866] leading-relaxed">
+                      Sube un archivo <span className="font-mono-num">.tar.gz</span> generado desde este panel. Antes de aplicar cambios se guarda automáticamente una copia preventiva en el servidor.
+                    </p>
+                    <input
+                      type="file"
+                      accept=".tar.gz,.tgz,application/gzip"
+                      onChange={(e) => {
+                        setRestoreFile(e.target.files?.[0] || null);
+                        setRestoreConfirmed(false);
+                      }}
+                      className="block w-full text-xs text-[#525866] file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-[#D8D7D2] file:bg-white file:text-xs file:font-medium file:text-[#121316] cursor-pointer"
+                    />
+                    {restoreFile && (
+                      <label className="flex items-start gap-2 text-[#121316] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={restoreConfirmed}
+                          onChange={(e) => setRestoreConfirmed(e.target.checked)}
+                          className="mt-0.5"
+                        />
+                        <span>Confirmo reemplazar la base de datos y los archivos actuales con <span className="font-mono-num font-semibold">{restoreFile.name}</span>.</span>
+                      </label>
+                    )}
+                    <button
+                      type="button"
+                      disabled={!restoreFile || !restoreConfirmed || backupRestoring}
+                      onClick={async () => {
+                        if (!restoreFile) return;
+                        setBackupRestoring(true);
+                        try {
+                          const fd = new FormData();
+                          fd.append('backup', restoreFile);
+                          const res = await apiFetch<{ message: string }>('/superadmin/backup/restore', {
+                            method: 'POST',
+                            body: fd,
+                          });
+                          setRestoreFile(null);
+                          setRestoreConfirmed(false);
+                          notifyOk(res.message);
+                          await loadWorkspaceData();
+                        } catch (err) {
+                          setErrorMsg((err as Error).message);
+                        } finally {
+                          setBackupRestoring(false);
+                        }
+                      }}
+                      className="px-3.5 py-2 bg-[#9A6B2F] text-white font-medium rounded-lg hover:bg-[#825924] disabled:opacity-50 cursor-pointer"
+                    >
+                      {backupRestoring ? 'Restaurando...' : 'Restaurar copia seleccionada'}
+                    </button>
+                  </div>
+
+                  {/* Guía rápida de migración SRV1 -> SRV2 */}
+                  <div className="p-4 bg-[#FAF7F2] border border-[#E8DFD1] rounded-xl space-y-2.5 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-[#121316]">
+                      <ArrowRightLeft className="w-4 h-4 text-[#9A6B2F]" /> Cómo migrar a otro servidor (SRV1 → SRV2)
+                    </div>
+                    <ol className="list-decimal list-inside space-y-1 text-[#525866]">
+                      <li>En el servidor nuevo (SRV2), instala base + Nginx + puerto 443 con <span className="font-mono-num text-[#121316]">install.sh</span>.</li>
+                      <li>En SRV1 ejecuta el script de migración o sube el <span className="font-mono-num text-[#121316]">.tar.gz</span> descargado aquí.</li>
+                      <li>Copia también <span className="font-mono-num text-[#121316]">.env</span> y <span className="font-mono-num text-[#121316]">data/.session_secret</span> por SSH para mantener sesiones y claves SMTP/Stripe.</li>
+                      <li>Restaura con <span className="font-mono-num text-[#121316]">deploy/restore.sh</span> y apunta el DNS A de <span className="font-mono-num text-[#121316]">{activeHost}</span> a la nueva IP.</li>
+                    </ol>
+                    <div className="space-y-1 pt-1">
+                      <div className="flex items-center justify-between text-[11px] text-[#525866]">
+                        <span>Comando de migración directa SRV1 → SRV2:</span>
+                        <button
+                          type="button"
+                          onClick={() => copyCommand('migrate_srv', 'sudo /opt/mybarber/deploy/migrate-server.sh usuario@IP_NUEVO_SRV')}
+                          className="inline-flex items-center gap-1 text-[#121316] font-medium cursor-pointer"
+                        >
+                          {copiedCmdKey === 'migrate_srv' ? <Check className="w-3 h-3 text-[#15803D]" /> : <Copy className="w-3 h-3" />}
+                          {copiedCmdKey === 'migrate_srv' ? 'Copiado' : 'Copiar'}
+                        </button>
+                      </div>
+                      <code className="block p-2 bg-white border border-[#E6E5E1] rounded-lg text-[11px] font-mono-num text-[#121316] break-all">
+                        sudo /opt/mybarber/deploy/migrate-server.sh usuario@IP_NUEVO_SRV
+                      </code>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* 3. Despliegue Ubuntu Server & Compilación APK Android */}
